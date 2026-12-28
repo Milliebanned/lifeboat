@@ -1,13 +1,17 @@
-//! Encrypted objects in a folder.
+//! Encrypted objects in a folder, or in a bucket.
 //!
-//! Whoever holds the folder and not the key can read nothing and change nothing unnoticed. Each object is sealed with
+//! Whoever holds the store and not the key can read nothing and change nothing unnoticed. Each object is sealed with
 //! XChaCha20-Poly1305 under a fresh random nonce, bound to this store, its kind and its own name, so an object moved to
 //! another's place does not open. Pieces, parts and backups that name each other do so by a keyed hash of their contents.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
@@ -15,10 +19,18 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::bucket::{Bucket, address};
+
 const MAGIC: &[u8; 4] = b"LBO1";
 const NONCE: usize = 24;
 /// What sealing adds to compressed contents.
 const AROUND: usize = MAGIC.len() + NONCE + 16;
+
+/// How many objects travel to or from a bucket at once.
+const AT_ONCE: usize = 32;
+/// Where the small objects that a backup looks up are kept as well when the store is in a bucket.
+const NEAR: &str = "/var/cache/lifeboat";
+const LABEL: &str = "lifeboat.json";
 
 /// What an object is. It is part of what the seal covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,8 +93,13 @@ struct Label {
     check: String,
 }
 
+enum Place {
+    Folder(PathBuf),
+    Bucket(Remote),
+}
+
 pub struct Store {
-    folder: PathBuf,
+    place: Place,
     id: String,
     seals: XChaCha20Poly1305,
     names: Zeroizing<[u8; 32]>,
@@ -147,22 +164,177 @@ fn plain(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// A store in a bucket. What is written goes on its way at once, and is only waited for before a backup is said to be there.
+struct Remote {
+    bucket: Arc<Bucket>,
+    /// The sizes of the objects of a kind, once they were asked for.
+    sizes: Mutex<HashMap<&'static str, HashMap<String, u64>>>,
+    sending: Option<Sending>,
+    /// Copies of parts, sealed as they are, so that a backup need not fetch what it wrote before.
+    near: Option<PathBuf>,
+}
+
+struct Sending {
+    queue: Option<SyncSender<(String, Vec<u8>)>>,
+    way: Arc<Way>,
+    senders: Vec<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Way {
+    state: Mutex<OnTheWay>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct OnTheWay {
+    names: HashSet<String>,
+    failed: Option<String>,
+}
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Sending {
+    fn new(bucket: &Arc<Bucket>) -> Self {
+        let (queue, waiting) = sync_channel(AT_ONCE);
+        let (way, waiting) = (Arc::<Way>::default(), Arc::new(Mutex::new(waiting)));
+        let sender = |_| {
+            let (bucket, way, waiting) = (bucket.clone(), way.clone(), waiting.clone());
+            std::thread::spawn(move || send(&bucket, &way, &waiting))
+        };
+        let senders = (0..AT_ONCE).map(sender).collect();
+        Self { queue: Some(queue), way, senders }
+    }
+
+    fn send(&self, name: String, bytes: Vec<u8>) -> Result<()> {
+        {
+            let mut state = held(&self.way.state);
+            if let Some(why) = &state.failed {
+                bail!("the store cannot be written: {why}");
+            }
+            // The same is on its way already.
+            if !state.names.insert(name.clone()) {
+                return Ok(());
+            }
+        }
+        self.queue.as_ref().context("the store is closed")?.send((name, bytes)).ok().context("the store is closed")
+    }
+
+    /// Waits until all that was sent has arrived.
+    fn arrived(&self) -> Result<()> {
+        let mut state = held(&self.way.state);
+        while !state.names.is_empty() {
+            state = self.way.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        match &state.failed {
+            Some(why) => bail!("the store cannot be written: {why}"),
+            None => Ok(()),
+        }
+    }
+}
+
+fn send(bucket: &Bucket, way: &Way, waiting: &Mutex<Receiver<(String, Vec<u8>)>>) {
+    loop {
+        let next = held(waiting).recv();
+        let Ok((name, bytes)) = next else { return };
+        // After one failure the backup cannot become whole any more.
+        let lost = held(&way.state).failed.is_some();
+        let sent = if lost { Ok(()) } else { bucket.put(&name, &bytes) };
+        let mut state = held(&way.state);
+        if let Err(error) = sent {
+            state.failed.get_or_insert(format!("{name}: {error:#}"));
+        }
+        state.names.remove(&name);
+        way.changed.notify_all();
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        self.queue = None;
+        for sender in self.senders.drain(..) {
+            let _ = sender.join();
+        }
+    }
+}
+
+impl Remote {
+    fn open(bucket: Bucket) -> Self {
+        Self { bucket: Arc::new(bucket), sizes: Mutex::default(), sending: None, near: None }
+    }
+
+    fn sizes<T>(&self, kind: Kind, look: impl FnOnce(&mut HashMap<String, u64>) -> T) -> Result<T> {
+        let mut sizes = held(&self.sizes);
+        if !sizes.contains_key(kind.folder()) {
+            let all = self.bucket.list(&format!("{}/", kind.folder()))?;
+            sizes.insert(kind.folder(), all.into_iter().collect());
+        }
+        Ok(look(sizes.get_mut(kind.folder()).context("no list")?))
+    }
+
+    fn near(&self, kind: Kind, path: &str) -> Option<PathBuf> {
+        matches!(kind, Kind::Part | Kind::Known).then(|| Some(self.near.as_ref()?.join(path)))?
+    }
+
+    fn put(&self, kind: Kind, path: String, bytes: Vec<u8>) -> Result<()> {
+        let size = bytes.len() as u64;
+        match &self.sending {
+            Some(sending) if matches!(kind, Kind::Piece | Kind::Part | Kind::Known) => {
+                if let Some(near) = self.near(kind, &path) {
+                    // It only saves time: without it the bucket is asked.
+                    let _ = near.parent().map(fs::create_dir_all).and_then(|_| fs::write(&near, &bytes).ok());
+                }
+                sending.send(path.clone(), bytes)?;
+            }
+            sending => {
+                // What names other objects is written when they have arrived.
+                sending.as_ref().map_or(Ok(()), Sending::arrived)?;
+                self.bucket.put(&path, &bytes)?;
+            }
+        }
+        if let Some(sizes) = held(&self.sizes).get_mut(kind.folder()) {
+            sizes.insert(path, size);
+        }
+        Ok(())
+    }
+
+    fn get(&self, kind: Kind, path: &str) -> Result<Option<Vec<u8>>> {
+        if let Some(near) = self.near(kind, path).and_then(|near| fs::read(near).ok()) {
+            // Only if the bucket still has it.
+            if self.sizes(kind, |sizes| sizes.get(path) == Some(&(near.len() as u64)))? {
+                return Ok(Some(near));
+            }
+        }
+        if let Some(sending) = self.sending.as_ref().filter(|sending| held(&sending.way.state).names.contains(path)) {
+            sending.arrived()?;
+        }
+        self.bucket.get(path)
+    }
+}
+
 impl Store {
-    /// Makes an empty store in a folder that is empty or not there yet.
+    /// Makes an empty store in a folder or a bucket that has nothing there yet.
     ///
     /// # Errors
     ///
-    /// When there is something in the folder, or it cannot be written.
-    pub fn make(folder: &Path, key: &Path) -> Result<()> {
-        fs::create_dir_all(folder)?;
-        ensure!(fs::read_dir(folder)?.next().is_none(), "{} is not empty", folder.display());
+    /// When there is something, or it cannot be written.
+    pub fn make(at: &Path, key: &Path) -> Result<()> {
         let id = hex(&random::<16>()?);
-        for kind in Kind::ALL {
-            fs::create_dir(folder.join(kind.folder()))?;
-        }
         let check = Self::check(&*key_in(key)?, &id);
         let label = serde_json::to_vec_pretty(&Label { lifeboat: 1, store: id, check })?;
-        write_whole(&folder.join("lifeboat.json"), &label)
+        if let Some((bucket, prefix)) = address(&at.to_string_lossy())? {
+            let bucket = Bucket::open(&bucket, prefix)?;
+            ensure!(bucket.list("")?.is_empty(), "{} is not empty", at.display());
+            return bucket.put(LABEL, &label);
+        }
+        fs::create_dir_all(at)?;
+        ensure!(fs::read_dir(at)?.next().is_none(), "{} is not empty", at.display());
+        for kind in Kind::ALL {
+            fs::create_dir(at.join(kind.folder()))?;
+        }
+        write_whole(&at.join(LABEL), &label)
     }
 
     fn check(key: &[u8; 32], id: &str) -> String {
@@ -175,16 +347,23 @@ impl Store {
     /// # Errors
     ///
     /// When there is none, or the key is another store's.
-    pub fn open(folder: &Path, key: &Path) -> Result<Self> {
-        let label = fs::read(folder.join("lifeboat.json"))
-            .with_context(|| format!("there is no lifeboat store at {}", folder.display()))?;
+    pub fn open(at: &Path, key: &Path) -> Result<Self> {
+        let none = || format!("there is no lifeboat store at {}", at.display());
+        let (place, label) = match address(&at.to_string_lossy())? {
+            None => (Place::Folder(at.to_owned()), fs::read(at.join(LABEL)).with_context(none)?),
+            Some((bucket, prefix)) => {
+                let bucket = Bucket::open(&bucket, prefix)?;
+                let label = bucket.get(LABEL)?.with_context(none)?;
+                (Place::Bucket(Remote::open(bucket)), label)
+            }
+        };
         let label: Label = serde_json::from_slice(&label).context("the store's label is damaged")?;
         ensure!(label.lifeboat == 1, "this store is of a later lifeboat");
         let key = key_in(key)?;
         ensure!(Self::check(&key, &label.store) == label.check, "this key does not open this store");
         let seals = Zeroizing::new(blake3::derive_key("lifeboat 2026-12 sealing", &*key));
         Ok(Self {
-            folder: folder.to_owned(),
+            place,
             seals: XChaCha20Poly1305::new((&*seals).into()),
             names: Zeroizing::new(blake3::derive_key("lifeboat 2026-12 naming", &*key)),
             id: label.store,
@@ -197,9 +376,20 @@ impl Store {
     /// # Errors
     ///
     /// As [`Store::open`], and when another lifeboat writes to it.
-    pub fn open_alone(folder: &Path, key: &Path) -> Result<Self> {
-        let mut store = Self::open(folder, key)?;
-        let lock = File::create(folder.join("lock"))?;
+    pub fn open_alone(at: &Path, key: &Path) -> Result<Self> {
+        let mut store = Self::open(at, key)?;
+        let lock = match &mut store.place {
+            Place::Folder(folder) => folder.join("lock"),
+            // A bucket has no locks: this keeps two on this server apart. Two servers need a folder each in the bucket.
+            Place::Bucket(remote) => {
+                let near = Path::new(NEAR).join(&store.id);
+                fs::create_dir_all(&near).with_context(|| format!("cannot make {}", near.display()))?;
+                remote.sending = Some(Sending::new(&remote.bucket));
+                remote.near = Some(near.clone());
+                near.join("lock")
+            }
+        };
+        let lock = File::create(lock)?;
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
             .context("another lifeboat is writing to this store")?;
         store._alone = Some(lock);
@@ -220,12 +410,12 @@ impl Store {
         Id(hash.finalize().to_hex().to_string())
     }
 
-    fn path(&self, kind: Kind, name: &str) -> Result<PathBuf> {
+    /// Where an object lies in the store.
+    fn path(kind: Kind, name: &str) -> Result<String> {
         plain(name)?;
-        let folder = self.folder.join(kind.folder());
         Ok(match kind {
-            Kind::Backup | Kind::Server | Kind::Proof => folder.join(name),
-            _ => folder.join(name.get(..2).context("too short a name")?).join(name),
+            Kind::Backup | Kind::Server | Kind::Proof => format!("{}/{name}", kind.folder()),
+            _ => format!("{}/{}/{name}", kind.folder(), name.get(..2).context("too short a name")?),
         })
     }
 
@@ -245,13 +435,19 @@ impl Store {
             .seals
             .encrypt(XNonce::from_slice(&nonce), Payload { msg: &packed, aad: &self.around(kind, name) })
             .map_err(|_| anyhow::anyhow!("sealing failed"))?;
-        let path = self.path(kind, name)?;
+        let (path, whole) = (Self::path(kind, name)?, [MAGIC.as_slice(), &nonce, &sealed].concat());
+        let size = whole.len() as u64;
+        let folder = match &self.place {
+            Place::Folder(folder) => folder,
+            Place::Bucket(remote) => return remote.put(kind, path, whole).map(|()| size),
+        };
+        let path = folder.join(path);
         if let Some(folder) = path.parent().filter(|folder| !folder.exists()) {
             fs::create_dir_all(folder)?;
             sync(folder.parent().context("no folder")?)?;
         }
-        write_whole(&path, &[MAGIC.as_slice(), &nonce, &sealed].concat())?;
-        Ok((AROUND + packed.len()) as u64)
+        write_whole(&path, &whole)?;
+        Ok(size)
     }
 
     /// The contents of the object `name`.
@@ -261,10 +457,15 @@ impl Store {
     /// When it is not there, or anything about it was changed.
     pub fn get(&self, kind: Kind, name: &str) -> Result<Vec<u8>> {
         let what = || format!("{}/{name}", kind.folder());
-        let sealed = match fs::read(self.path(kind, name)?) {
-            Err(error) if error.kind() == ErrorKind::NotFound => bail!("{} is missing", what()),
-            read => read.with_context(|| format!("{} cannot be read", what()))?,
+        let path = Self::path(kind, name)?;
+        let read = match &self.place {
+            Place::Bucket(remote) => remote.get(kind, &path),
+            Place::Folder(folder) => match fs::read(folder.join(path)) {
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+                read => read.map(Some).map_err(Into::into),
+            },
         };
+        let sealed = read.with_context(|| format!("{} cannot be read", what()))?.with_context(|| format!("{} is missing", what()))?;
         ensure!(sealed.len() >= AROUND && sealed.starts_with(MAGIC), "{} is damaged", what());
         let (nonce, sealed) = sealed[MAGIC.len()..].split_at(NONCE);
         let packed = self
@@ -287,13 +488,48 @@ impl Store {
         Ok(contents)
     }
 
+    /// Gives the contents of many objects named by their contents to `take`, one after another in this order. From a bucket
+    /// several come at once.
+    ///
+    /// # Errors
+    ///
+    /// At the first that is missing or is not as it was written, or that `take` does not take.
+    pub fn each(&self, kind: Kind, ids: &[&Id], mut take: impl FnMut(usize, Vec<u8>) -> Result<()>) -> Result<()> {
+        let at_once = if matches!(self.place, Place::Bucket(_)) { AT_ONCE } else { 1 };
+        for (round, some) in ids.chunks(at_once).enumerate() {
+            crate::go_on()?;
+            let got: Vec<Result<Vec<u8>>> = match some {
+                [one] => vec![self.get_named(kind, one)],
+                _ => std::thread::scope(|scope| {
+                    let all: Vec<_> = some.iter().map(|id| scope.spawn(|| self.get_named(kind, id))).collect();
+                    let ended = |one: std::thread::ScopedJoinHandle<'_, _>| one.join().unwrap_or_else(|_| bail!("reading failed"));
+                    all.into_iter().map(ended).collect()
+                }),
+            };
+            for (index, contents) in got.into_iter().enumerate() {
+                take(round * at_once + index, contents?)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether an object of this size that is there already may be named again. In a folder it must also open: a damaged
+    /// one is written anew. A bucket keeps checksums of its own, and reading it all back would take as long as sending it.
+    pub(crate) fn sound(&self, kind: Kind, id: &Id) -> bool {
+        matches!(self.place, Place::Bucket(_)) || self.get_named(kind, id).is_ok()
+    }
+
     /// The size of an object as it lies in the store; none when it is not there.
     ///
     /// # Errors
     ///
     /// When `name` is no name.
     pub fn size(&self, kind: Kind, name: &str) -> Result<Option<u64>> {
-        Ok(fs::metadata(self.path(kind, name)?).ok().map(|found| found.len()))
+        let path = Self::path(kind, name)?;
+        match &self.place {
+            Place::Folder(folder) => Ok(fs::metadata(folder.join(path)).ok().map(|found| found.len())),
+            Place::Bucket(remote) => remote.sizes(kind, |sizes| sizes.get(&path).copied()),
+        }
     }
 
     /// The names of all backups, oldest first.
@@ -338,7 +574,15 @@ impl Store {
 
     fn all(&self, kind: Kind) -> Result<Vec<String>> {
         let mut names = Vec::new();
-        for entry in fs::read_dir(self.folder.join(kind.folder()))? {
+        let folder = match &self.place {
+            Place::Folder(folder) => folder,
+            Place::Bucket(remote) => {
+                let begins = format!("{}/", kind.folder());
+                let all = remote.bucket.list(&begins)?.into_iter();
+                return all.map(|(name, _)| Ok(name.strip_prefix(&begins).context("a strange name in the bucket")?.to_owned())).collect();
+            }
+        };
+        for entry in fs::read_dir(folder.join(kind.folder()))? {
             let name = entry?.file_name().into_string().map_err(|_| anyhow::anyhow!("a strange file among backups"))?;
             // What a write that was cut short leaves is no backup.
             if !name.starts_with('.') {

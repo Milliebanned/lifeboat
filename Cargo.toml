@@ -13,12 +13,14 @@ chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 crc32c = "0.6"
 getrandom = "0.3"
+hmac = "0.12"
 libc = "0.2"
 rustix = { version = "1", features = ["fs", "net", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 signal-hook = { version = "0.3", features = ["extended-siginfo"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = "1"
 zstd = "0.13"
 

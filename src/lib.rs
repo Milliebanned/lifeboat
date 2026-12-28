@@ -1,12 +1,13 @@
 //! Off-site backup for virtax.
 //!
 //! [`pool`] reads frozen pieces straight from virtax's storage pool and checks every byte it takes. [`store`] keeps them
-//! encrypted somewhere else. [`backup`] ties a machine's memory, disks and processor state together as one backup, and
+//! encrypted somewhere else, in a folder or a [`bucket`]. [`backup`] ties a machine's memory, disks and processor state together as one backup, and
 //! lays them out again. [`virtax`] asks virtax what belongs to a machine, and in which order.
 //! [`restore`] makes a backup a running machine again, in this or another cluster: [`handover`] gives it the memory and
 //! state it had, through [`region`]. [`prove`] does so with a copy that is cut off from everything, and removes it again.
 
 pub mod backup;
+pub mod bucket;
 pub mod format;
 pub mod handover;
 pub mod part;

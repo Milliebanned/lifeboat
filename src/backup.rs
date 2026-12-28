@@ -31,7 +31,11 @@ struct Part {
 
 impl Part {
     fn read(store: &Store, id: &Id) -> Result<Self> {
-        let part: Self = serde_json::from_slice(&store.get_named(Kind::Part, id)?)?;
+        Self::of(&store.get_named(Kind::Part, id)?)
+    }
+
+    fn of(contents: &[u8]) -> Result<Self> {
+        let part: Self = serde_json::from_slice(contents)?;
         in_order(&part.runs)?;
         let named = part.pieces.iter().map(|piece| piece.window);
         let needed = windows(&part.runs);
@@ -128,8 +132,7 @@ impl Writer<'_> {
             self.sent.read += data.len() as u64;
             let id = self.store.name(Kind::Piece, &data);
             let stored = match self.store.size(Kind::Piece, id.as_str())? {
-                // It is trusted to be sound only if it opens: a damaged one is written anew.
-                Some(size) if self.store.get_named(Kind::Piece, &id).is_ok() => size,
+                Some(size) if self.store.sound(Kind::Piece, &id) => size,
                 _ => {
                     let size = self.store.put(Kind::Piece, id.as_str(), &data)?;
                     self.sent.stored += size;
@@ -307,14 +310,33 @@ impl Backup {
     }
 }
 
+/// What of one piece is to be written: the piece, the slices of its layer it holds, and which stretches of them are wanted.
+struct Fresh<'a> {
+    layer: &'a str,
+    id: Id,
+    slices: Vec<(u64, u64)>,
+    wanted: Vec<(u64, u64)>,
+}
+
+/// The parts of these layers, in this order.
+fn parts<'a>(store: &Store, layers: impl Iterator<Item = &'a Layer>) -> Result<Vec<(&'a Layer, Part)>> {
+    let layers: Vec<_> = layers.collect();
+    let ids: Vec<_> = layers.iter().map(|layer| &layer.part).collect();
+    let mut parts = Vec::with_capacity(layers.len());
+    store.each(Kind::Part, &ids, |index, contents| {
+        let layer = layers[index];
+        parts.push((layer, Part::of(&contents).with_context(|| format!("layer {}", layer.name))?));
+        Ok(())
+    })?;
+    Ok(parts)
+}
+
 /// Lays an image's layers into a new file, the newest first: nothing hidden is read, and nothing is written twice.
 fn lay(store: &Store, image: &Image, path: &Path) -> Result<u64> {
     let file = File::create_new(path)?;
     file.set_len(image.size)?;
-    let (mut settled, mut bytes) = (Settled::default(), 0);
-    for layer in image.layers.iter().rev() {
-        let part = Part::read(store, &layer.part).with_context(|| format!("layer {}", layer.name))?;
-        let ids: HashMap<u64, &Id> = part.pieces.iter().map(|piece| (piece.window, &piece.id)).collect();
+    let (mut settled, mut all) = (Settled::default(), Vec::new());
+    for (layer, part) in parts(store, image.layers.iter().rev())? {
         let last = part.runs.last().map_or(0, Run::end);
         ensure!(last <= image.size, "layer {} reaches past the end of its image", layer.name);
         // What each run is the first to say, by window. Runs of zeros say it too: the new file reads as zeros there.
@@ -330,27 +352,35 @@ fn lay(store: &Store, image: &Image, path: &Path) -> Result<u64> {
             }
         }
         let slices: HashMap<_, _> = windows(&part.runs).into_iter().collect();
+        let ids: HashMap<u64, &Id> = part.pieces.iter().map(|piece| (piece.window, &piece.id)).collect();
         for (window, wanted) in fresh {
-            let (slices, id) = (slices.get(&window).context("no data")?, ids.get(&window).context("no piece")?);
-            let data = store.get_named(Kind::Piece, id).with_context(|| format!("layer {}", layer.name))?;
-            let mut held = 0;
-            for slice in slices {
-                let of = &data
-                    .get(held..held + usize::try_from(slice.size)?)
-                    .with_context(|| format!("a piece of layer {} is too short", layer.name))?;
-                held += of.len();
-                for (from, to) in &wanted {
-                    let (from, to) = ((*from).max(slice.at), (*to).min(slice.at + slice.size));
-                    if from < to {
-                        let begin = usize::try_from(from - slice.at)?;
-                        file.write_all_at(&of[begin..begin + usize::try_from(to - from)?], from)?;
-                        bytes += to - from;
-                    }
-                }
-            }
-            ensure!(held == data.len(), "a piece of layer {} is too long", layer.name);
+            let slices = slices.get(&window).context("no data")?.iter().map(|slice| (slice.at, slice.size)).collect();
+            let id = (*ids.get(&window).context("no piece")?).clone();
+            all.push(Fresh { layer: &layer.name, id, slices, wanted });
         }
     }
+    let ids: Vec<_> = all.iter().map(|one| &one.id).collect();
+    let mut bytes = 0;
+    store.each(Kind::Piece, &ids, |index, data| {
+        let Fresh { layer, slices, wanted, .. } = &all[index];
+        let mut held = 0;
+        for (at, size) in slices {
+            let of = &data
+                .get(held..held + usize::try_from(*size)?)
+                .with_context(|| format!("a piece of layer {layer} is too short"))?;
+            held += of.len();
+            for (from, to) in wanted {
+                let (from, to) = ((*from).max(*at), (*to).min(at + size));
+                if from < to {
+                    let begin = usize::try_from(from - at)?;
+                    file.write_all_at(&of[begin..begin + usize::try_from(to - from)?], from)?;
+                    bytes += to - from;
+                }
+            }
+        }
+        ensure!(held == data.len(), "a piece of layer {layer} is too long");
+        Ok(())
+    })?;
     file.sync_all()?;
     Ok(bytes)
 }
@@ -370,24 +400,25 @@ pub fn check(store: &Store, names: &[String]) -> Result<Checked> {
         }
         checked.backups += 1;
         for image in backup.images() {
-            for layer in &image.layers {
-                if !seen.insert(layer.part.clone()) {
-                    continue;
-                }
-                let part = Part::read(store, &layer.part).with_context(|| format!("layer {}", layer.name))?;
+            let new = image.layers.iter().filter(|layer| seen.insert(layer.part.clone())).collect::<Vec<_>>();
+            let mut pieces = Vec::new();
+            for (layer, part) in parts(store, new.into_iter())? {
                 ensure!(part.runs.last().map_or(0, Run::end) <= image.size, "layer {} is too long", layer.name);
                 checked.parts += 1;
                 for (piece, (_, slices)) in part.pieces.iter().zip(windows(&part.runs)) {
-                    if !seen.insert(piece.id.clone()) {
-                        continue;
+                    if seen.insert(piece.id.clone()) {
+                        pieces.push((&layer.name, piece.id.clone(), slices.iter().map(|slice| slice.size).sum::<u64>()));
                     }
-                    let data = store.get_named(Kind::Piece, &piece.id).with_context(|| format!("layer {}", layer.name))?;
-                    let size: u64 = slices.iter().map(|slice| slice.size).sum();
-                    ensure!(data.len() as u64 == size, "a piece of layer {} has the wrong size", layer.name);
-                    checked.pieces += 1;
-                    checked.bytes += size;
                 }
             }
+            let ids: Vec<_> = pieces.iter().map(|(_, id, _)| id).collect();
+            store.each(Kind::Piece, &ids, |index, data| {
+                let (layer, _, size) = &pieces[index];
+                ensure!(data.len() as u64 == *size, "a piece of layer {layer} has the wrong size");
+                checked.pieces += 1;
+                checked.bytes += size;
+                Ok(())
+            })?;
         }
     }
     Ok(checked)
