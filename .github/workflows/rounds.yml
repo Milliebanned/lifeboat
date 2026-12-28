@@ -1,0 +1,70 @@
+# Destroys and restores a whole virtax server, again and again. Every round is written down, good or bad; a bad round does not
+# stop the others and is never left out.
+name: rounds
+on:
+  workflow_dispatch:
+    inputs:
+      runners: { description: "How many servers do rounds", default: "1" }
+      rounds: { description: "Rounds on each", default: "5" }
+      arrivals: { description: "How many new servers bring back one other server's shop", default: "2" }
+permissions: { contents: read }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { runners: "${{ steps.p.outputs.runners }}", arrivals: "${{ steps.p.outputs.arrivals }}" }
+    steps:
+      - id: p
+        env: { R: "${{ inputs.runners }}", A: "${{ inputs.arrivals }}" }
+        run: for v in "runners=$R" "arrivals=$A"; do echo "${v%%=*}=$(jq -cn --argjson n "${v#*=}" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"; done
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo build --release --locked && cargo test --lib --bins --locked && sha256sum target/release/lifeboat
+      - uses: actions/upload-artifact@v4
+        with: { name: lifeboat, path: target/release/lifeboat, retention-days: 30 }
+  same-server:
+    needs: [plan, build]
+    if: needs.plan.outputs.runners != '[]'
+    strategy: { fail-fast: false, matrix: { n: "${{ fromJSON(needs.plan.outputs.runners) }}" } }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: lifeboat, path: /tmp/lifeboat }
+      - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
+      - run: proof/rounds/rounds.sh "$ROUNDS" ${{ matrix.n }} /tmp/out
+        env: { ROUNDS: "${{ inputs.rounds }}" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "same-server-${{ matrix.n }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }
+  leave:
+    needs: [plan, build]
+    if: needs.plan.outputs.arrivals != '[]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: lifeboat, path: /tmp/lifeboat }
+      - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
+      - run: proof/rounds/leave.sh /tmp/out
+      - uses: actions/upload-artifact@v4
+        with: { name: boat, path: /tmp/out, retention-days: 3 }
+  arrive:
+    needs: [plan, leave]
+    strategy: { fail-fast: false, matrix: { n: "${{ fromJSON(needs.plan.outputs.arrivals) }}" } }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: lifeboat, path: /tmp/lifeboat }
+      - uses: actions/download-artifact@v4
+        with: { name: boat, path: /tmp/boat }
+      - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
+      - run: proof/rounds/arrive.sh /tmp/boat ${{ matrix.n }} /tmp/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "arrive-${{ matrix.n }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }
