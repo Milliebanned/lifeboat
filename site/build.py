@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the pages in site/docs from the texts below: python3 site/build.py"""
-import html, pathlib, re
+"""Writes every page but the front one from the texts below and the logs in proof/: python3 site/build.py"""
+import html, json, pathlib, re
 
 HERE = pathlib.Path(__file__).parent
 REPO = "https://github.com/Milliebanned/lifeboat"
@@ -84,7 +84,7 @@ lifeboat restore
   }
 }
 ''')}
-<h2>When the server is lost</h2><p>Get a new server with virtax, put Lifeboat, your key file and the same <code>/etc/lifeboat.env</code> on it (<a href="restore.html">what you need</a>), and connect your agent to it. This time, allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then say it in your own words:</p><div class="note">My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost.</div><p>We tested exactly that 5 times in a row, with the smallest Claude model. Each time the whole server ran again, 52 to 62 seconds after the agent was told. <a href="{REPO}/blob/main/proof/agent-restores-2026-12-28.log">Read what it did</a>.</p>
+<h2>When the server is lost</h2><p>Get a new server with virtax, put Lifeboat, your key file and the same <code>/etc/lifeboat.env</code> on it (<a href="restore.html">what you need</a>), and connect your agent to it. This time, allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then say it in your own words:</p><div class="note">My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost.</div><p>We tested exactly that 5 times in a row, with the smallest Claude model. Each time the whole server ran again, 52 to 62 seconds after the agent was told. <a href="../proof/agent.html">Read what it did</a>.</p>
 <h2>Before that day, ask</h2><ul><li>“Is my server safely backed up right now?”</li><li>“Back it up before I upgrade the database, and prove the backup.”</li><li>“Check that nothing in last night’s backup was changed.”</li></ul>
 <h2>What the agent can do</h2>{table(["Tool", "What it does", "Changes anything?"], ["<code>list</code>", "All backups, and whether each was proved", "No"], ["<code>backup</code>", "Backs up the whole server, or one <code>machine</code>", "Adds a backup. Machines pause for a fraction of a second"], ["<code>prove</code>", "Starts a cut-off copy of a <code>backup</code>, and removes it", "Only the copies"], ["<code>verify</code>", "Reads a <code>backup</code> back and finds damage", "No"], ["<code>restore</code>", "Brings a server or a machine back", "Makes machines. <b>Off unless you allow it</b>"])}
 <h2>What it cannot do</h2><p>No tool deletes a backup or a machine, shows the key, or runs a command of the agent’s choice. Restoring is off. To allow it, end the command with <code>lifeboat mcp --allow-restore</code>.</p>
@@ -108,8 +108,72 @@ lifeboat restore
 """),
 ]
 
+# One page for each thing somebody comes to do.
+steps = lambda *all_: '<ol class="steps">' + "".join(f"<li><h2>{title}</h2>{body}</li>" for title, body in all_) + "</ol>"
+SAID = "My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost."
+TASKS = [
+("connect", "Connect your agent", "Three steps, and your AI agent can back up your server. A fourth for the day the server dies.", "ai", steps(
+    ("Put Lifeboat on your server", f'<p>On the virtax server, as root:</p>{code(INSTALL)}<p>Then tell it where the backups go and make a key. <a href="save.html">Save your server</a> shows how, step by step. Your agent uses the same settings.</p>'),
+    ("Connect the agent", f'<p>On your own computer. This is for Claude Code; <a href="docs/agents.html">other agents</a> take the same command in their settings.</p>{code(AGENT)}<p>It goes over your own SSH connection. Nothing new listens on your server.</p>'),
+    ("Ask it something", '<p>For example:</p><div class="note">Is my server safely backed up right now?</div><div class="note">Back it up before I upgrade the database, and prove the backup.</div>'),
+    ("When the server dies", f"""<p>Get a new server with virtax. Put Lifeboat, your key file and the same settings on it. Connect the agent to that one, and this time allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then tell it:</p><div class="note">{SAID}</div><p>In our test it did this 5 times out of 5, in 52 to 62 seconds. <a href="proof/agent.html">Read what it did</a>.</p>""")),
+    [("docs/agents.html", "Read the agent manual"), ("proof/agent.html", "See it happen")]),
+("save", "Save your server", "Five steps, from nothing to backups that make themselves. And one command for the day the server dies.", "human", steps(
+    ("Install Lifeboat", f"<p>On your virtax server, as root. It is one program, and needs no account.</p>{code(INSTALL)}"),
+    ("Say where backups go", f"""<p>Put this in <code>/etc/lifeboat.env</code>. The place can be a bucket or a folder, but not on this server.</p>{code("""
+LIFEBOAT_STORE=s3://my-backups/server-1
+LIFEBOAT_KEY=/root/lifeboat.key
+""")}<p>A bucket also needs its own access keys, and Lifeboat needs the two <code>VIRTAX_</code> settings that <code>vx</code> uses. <a href="docs/install.html">The full file, line by line</a>.</p>"""),
+    ("Make your key", f"""{code("""
+chmod 600 /etc/lifeboat.env
+set -a; . /etc/lifeboat.env; set +a
+lifeboat init
+""")}<div class="note"><b>Copy the key file off this server now.</b> Without it nobody can open the backups, you included.</div>"""),
+    ("Back up, and prove it", f"""{code("""
+lifeboat backup
+lifeboat prove
+""")}<p>The second line starts a copy of the backup, cut off from everything, looks whether it lives, and removes it.</p>"""),
+    ("Let it run by itself", f"""<p>You choose how often: <code>90s</code>, <code>15m</code>, <code>6h</code>, <code>1d</code>.</p>{code("lifeboat run --every 6h")}<p><a href="docs/schedule.html">Keep it running, and be told about trouble</a>.</p>"""),
+    ("When the server dies", f"""<p>On a new server with virtax, with Lifeboat, your key and the same settings:</p>{code("lifeboat restore")}<p>We deleted a real server for good. 42 seconds later its machines ran on another one. <a href="proof/deleted.html">Read the log</a>, or <a href="docs/restore.html">what to do, in full</a>.</p>""")),
+    [("docs/", "Read the docs"), ("connect.html", "Let an agent do it")]),
+]
+
+rounds = [json.loads(line) for line in (HERE.parent / "proof/github-same-server-2026-12-28.jsonl").read_text().splitlines()]
+# The logs, as they are in proof/. Name, file, title, what to know before reading.
+LOGS = [
+("agent", "agent-restores-2026-12-28.log", "An agent brings a server back, 5 times", "Everything the agent was told, did and said, with the time of each step. The old server went on running where the agent could not reach it, so that the two could be compared."),
+("agent-first", "agent-restores-first-tries-2026-12-28.log", "The two tries before that", "Here the agent showed us two faults in Lifeboat. It could not see how old a backup was, and it passed over the newest one. Both are mended."),
+("deleted", "real-server-deleted-2026-12-28.log", "A real server, deleted for good", "The log’s “all good: false” comes from our script, which expected an unfinished purchase to be still open. It had been finished in an earlier test, and its row was there before and after."),
+("schedule", "schedule-2026-12-27.log", "20 minutes on a schedule", "A backup every 30 seconds, each started to prove it. 42 of 42 proved good."),
+("seconds", "every-5-seconds-2026-12-28.log", "A backup every 5 seconds", "14 backups in 70 seconds, with test starts beside them."),
+("full", "non-stop-until-full-2026-12-28.txt", "Until it broke", "Backups one right after another, until virtax’s storage was full and a machine stayed paused. Lifeboat now looks for room first, and refuses while everything still runs."),
+]
+link = lambda name, words="Read it": f'<a href="proof/{name}.html">{words}</a>'
+PROOF = table(["What we did", "What happened", "The log"],
+    ["<b>Told an AI agent that the server died</b>", "5 of 5 brought back, 52 to 62 s after the sentence. Same memory, no order from the backup missing", link("agent")],
+    ["<b>Deleted a real server at its provider</b>", "Its three machines ran on another server 42 s later. 305,903 orders, none from before the backup missing", link("deleted")],
+    ["<b>Wiped a server and brought it back, 1,020 times</b>", "1,020 of 1,020 right in everything. 14.4 s in the middle, 26.5 s at most", link("rounds", "All 1,020")],
+    ["<b>Brought it back on another new server, 48 times</b>", "18 went on with their memory. 30 could not, because the processor was a different one: refused with the reason, then started from their disks when told to", f'<a href="{REPO}/blob/main/proof/github-new-server-2026-12-28.jsonl">Raw results</a>'],
+    ["<b>Backed up a machine with 10 GB of memory</b>", "Every byte the same. It stood still for 0.23 s", f'<a href="{REPO}/blob/main/proof/github-big-machines-2026-12-28.jsonl">Raw results</a>'],
+    ["<b>Let it prove its own backups for 20 minutes</b>", "42 of 42 proved good", link("schedule")],
+    ["<b>Backed up every 5 seconds</b>", "14 backups in 70 s, each done in 2.4 to 3.5 s", link("seconds")],
+    ["<b>Changed or damaged a stored backup, 2,736 ways</b>", "Each that touched something a backup needs was refused", f'<a href="{REPO}/blob/main/tests/attacks.rs">The test</a>'],
+    ["<b>Backed up without a rest until something broke</b>", "It broke. After 107 backups the storage was full. Mended since", link("full")],
+    ["<b>Watched an agent make mistakes</b>", "Two faults found in Lifeboat, both mended", link("agent-first")])
+
 LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20l-3.4 7H5.4z" fill="#0a0c0b"/><path d="M12 11V5" stroke="#0a0c0b" stroke-width="1.6"/><circle cx="12" cy="4.4" r="2.9" fill="#e8401c"/></svg>'
 plain = lambda text: html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+def frame(up, title, lead, inside):
+    """What every page has around it. `up` leads to the front page."""
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Lifeboat</title><meta name="description" content="{html.escape(plain(lead))}">
+<link rel="icon" href="{up}assets/icon.svg"><link rel="stylesheet" href="{up}assets/site.css"><link rel="stylesheet" href="{up}assets/docs.css"></head><body>
+<nav><div class="w"><a class="logo" href="{up or './'}">{LOGO}Lifeboat</a><a href="{up}connect.html">Connect an agent</a><a class="keep" href="{up}proof.html">Proof</a><a class="keep" href="{up}docs/">Docs</a><a class="keep" href="{REPO}">GitHub</a></div></nav>
+{inside}
+<script src="{up}assets/site.js"></script></body></html>
+"""
 
 
 def page(at):
@@ -117,13 +181,25 @@ def page(at):
     side = "".join(f'<a href="{n}.html"{" aria-current=page" if n == name else ""}>{t}</a>' for n, t, _, _ in PAGES)
     after = PAGES[at + 1] if at + 1 < len(PAGES) else None
     foot = f'<a class="next" href="{after[0]}.html"><span>Next</span>{after[1]}</a>' if after else ""
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Lifeboat docs</title><meta name="description" content="{html.escape(plain(lead))}">
-<link rel="icon" href="../assets/icon.svg"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../assets/docs.css"></head><body>
-<nav><div class="w"><a class="logo" href="../">{LOGO}Lifeboat</a><a href="agents.html">For AI agents</a><a class="keep" href="./">Docs</a><a class="keep" href="{REPO}">GitHub</a></div></nav>
-<div class="w docs"><aside>{side}</aside><main><h1>{title}</h1><p class="lead">{lead}</p>{body.strip()}{foot}</main></div>
-<script src="../assets/site.js"></script></body></html>
-"""
+    return frame("../", title, lead, f'<div class="w docs"><aside>{side}</aside><main><h1>{title}</h1><p class="lead">{lead}</p>{body.strip()}{foot}</main></div>')
+
+
+def task(title, lead, who, body, then):
+    picture = {"ai": "A small white robot sits on a server overgrown with moss and flowers", "human": "A laptop and a mug stand on a server overgrown with moss and flowers"}[who]
+    buttons = "".join(f'<a class="b{" k" if not i else ""}" href="{to}">{words}</a>' for i, (to, words) in enumerate(then))
+    return frame("", title, lead, f'<div class="w task"><main><h1>{title}</h1><p class="lead">{lead}</p>{body}<div class="then">{buttons}</div></main><aside class="pic"><img src="assets/hero-{who}.webp" width="1600" height="1082" alt="{picture}"></aside></div>')
+
+
+def log(file, title, lead):
+    mark = re.compile(r"^.*(?:the agent is told|AGENT SAYS|runs again after|destroyed |===== ).*$", re.M)
+    lines = mark.sub(lambda m: f"<b>{m[0]}</b>", html.escape((HERE.parent / "proof" / file).read_text().strip(), quote=False))
+    return frame("../", title, lead, f'<div class="w wide"><main><a class="back" href="../proof.html">All the proof</a><h1>{title}</h1><p class="lead">{lead}</p><pre class="log">{lines}</pre><p><a href="{REPO}/blob/main/proof/{file}">The same file on GitHub</a></p></main></div>')
+
+
+def all_rounds():
+    rows = [[f'{r["runner"]}.{r["round"]}', f'{r["seconds"]} s', f'{r["paused_seconds"]} s', f'{r["orders_counted"]:,}', str(r["gaps"]), "Yes" if r["good"] else "No", html.escape(r["processor"])] for r in rounds]
+    title, lead = "All 1,020 restores", f'{sum(r["good"] for r in rounds):,} of {len(rounds):,} were right in everything. Each line is one round on one of GitHub’s public servers: set up, back up, wipe, bring back, count the orders.'
+    return frame("../", title, lead, f'<div class="w wide"><main><a class="back" href="../proof.html">All the proof</a><h1>{title}</h1><p class="lead">{lead}</p>{table(["Server and round", "Back after", "Paused for the backup", "Orders counted", "Missing", "All right", "Processor"], *rows)}<p><a href="{REPO}/blob/main/proof/github-same-server-2026-12-28.jsonl">The raw results on GitHub</a></p></main></div>')
 
 
 def text(body):
@@ -140,6 +216,15 @@ def text(body):
 def main():
     for at, (name, *_) in enumerate(PAGES):
         (HERE / "docs" / f"{name}.html").write_text(page(at))
+    for name, title, lead, who, body, then in TASKS:
+        (HERE / f"{name}.html").write_text(task(title, lead, who, body, then))
+    lead = "What we did to it, what happened, and the log of each. The bad days are here too."
+    more = f'<p>What these tests do not show, and all the numbers: <a href="{REPO}#proof-that-it-works">Proof that it works</a>. What failed on the way: <a href="{REPO}#what-went-wrong-and-what-was-done">What went wrong</a>. Anyone with a GitHub account can <a href="{REPO}/tree/main/proof/rounds">run the 1,020 rounds again</a>.</p>'
+    (HERE / "proof.html").write_text(frame("", "The proof", lead, f'<div class="w wide"><main><h1>The proof</h1><p class="lead">{lead}</p><div class="told">{PROOF}</div>{more}</main></div>'))
+    (HERE / "proof").mkdir(exist_ok=True)
+    for name, file, title, lead in LOGS:
+        (HERE / "proof" / f"{name}.html").write_text(log(file, title, lead))
+    (HERE / "proof" / "rounds.html").write_text(all_rounds())
     whole = ["# Lifeboat", "> Your server died. Your AI agent brought it back. Off-site backup and recovery for virtax: every machine comes back on a new server, still running. For AI agents that look after servers, and for the people who own them.", f"Source: {REPO}", "Pages: " + ", ".join(f"[{t}](https://milliebanned.github.io/lifeboat/docs/{n}.html)" for n, t, _, _ in PAGES)]
     whole += [f"## {title}\n\n{plain(lead)}\n\n{text(body)}" for _, title, lead, body in PAGES]
     (HERE / "llms.txt").write_text("\n\n".join(whole) + "\n")

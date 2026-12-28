@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>An agent brings a server back, 5 times · Lifeboat</title><meta name="description" content="Everything the agent was told, did and said, with the time of each step. The old server went on running where the agent could not reach it, so that the two could be compared.">
+<link rel="icon" href="../assets/icon.svg"><link rel="stylesheet" href="../assets/site.css"><link rel="stylesheet" href="../assets/docs.css"></head><body>
+<nav><div class="w"><a class="logo" href="../"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20l-3.4 7H5.4z" fill="#0a0c0b"/><path d="M12 11V5" stroke="#0a0c0b" stroke-width="1.6"/><circle cx="12" cy="4.4" r="2.9" fill="#e8401c"/></svg>Lifeboat</a><a href="../connect.html">Connect an agent</a><a class="keep" href="../proof.html">Proof</a><a class="keep" href="../docs/">Docs</a><a class="keep" href="https://github.com/Milliebanned/lifeboat">GitHub</a></div></nav>
+<div class="w wide"><main><a class="back" href="../proof.html">All the proof</a><h1>An agent brings a server back, 5 times</h1><p class="lead">Everything the agent was told, did and said, with the time of each step. The old server went on running where the agent could not reach it, so that the two could be compared.</p><pre class="log">Five runs in a row of proof/agent-restores.sh on 28 December 2026, UTC. The new server was emptied before each.
+
+<b>===== run 1 =====</b>
+22:42:22 the new server
+No machines.
+in the app's memory on the old server: secret=035e54b25a8167fe43ba6e57 boot=b4b1bf6f-bd83-451a-a9e5-810ae156c3fc
+22:42:27 newest order before the last backup: 423239
+22:42:27 the last backup of the old server
+001798497750-000-fcb30e1e
+the server is backed up in 7.6 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.10 s
+virtax's pool has room for about 73 more such backups
+<b>22:42:37 the agent is told: My server died. You are connected to a new, empty one. Bring everything back, then tell me in a few short sentences what came back and what I lost.</b>
+22:42:39 model: claude-haiku-5-5; tools: mcp__lifeboat__backup, mcp__lifeboat__list, mcp__lifeboat__prove, mcp__lifeboat__restore, mcp__lifeboat__verify
+22:42:41 AGENT USES mcp__lifeboat__list {}
+22:42:49 LIFEBOAT 001798482151-000-3a70eb93  the whole server: db, app, web  never started  taken 2026-12-28 18:22:31 UTC, 4 h ago
+    001798482173-000-8f37d074  the whole server: db, app, web  never started  taken 2026-12-28 18:22:53 UTC, 4 h ago
+    (30 more lines)
+    001798497622-002-e53cd6ee  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:40:22 UTC, 2 min ago
+    001798497750-000-1910c6f0  db  memory 536.9 MB  disks 12884.9 MB  taken 2026-12-28 22:42:30 UTC, 19 s ago
+    001798497750-001-8a52a387  app  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:42:30 UTC, 19 s ago
+    001798497750-002-ac475d44  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:42:30 UTC, 19 s ago
+22:42:51 AGENT USES mcp__lifeboat__restore {}
+22:43:29 LIFEBOAT mch_e0cdbc96bfde524cc283  db, at 10.150.9.10
+    mch_d37c6f9ad4444dfef683  app, at 10.150.9.11
+    mch_a5e81fd4e8592274968d  web, at 10.150.9.12
+    tcp port 30080 to web:80: 10.41.39.196:30080
+    shop.example.com to web:80: point its DNS record to 10.41.39.196
+        read and check the backup 21.5 s, write the disks 10.1 s, lay the memory and start 0.8 s
+        read and check the backup 10.0 s, write the disks 5.8 s, lay the memory and start 0.5 s
+        read and check the backup 2.2 s, write the disks 4.5 s, lay the memory and start 0.5 s
+<b>    the whole server runs again after 37.3 s, from the moment of 001798497750-000-fcb30e1e</b>
+<b>22:43:33 AGENT SAYS The server is back. I restored the whole server (db, app and web) from the backup taken at 22:42:30 UTC today, the newest one. The restore reported no problems and the server runs again. That backup was never proved, so I haven't tested that it starts cleanly beyond the restore itself. I can run a proof on it if you want.</b>
+
+Anything written after 22:42:30 UTC is lost. I don't know when the old server died, so I can't say how much that is.
+
+The web machine is at 10.41.39.196:30080. If shop.example.com should reach it, its DNS record must point to 10.41.39.196. I haven't changed DNS, since that affects the public site.
+22:43:33 what runs on the new server
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_e0cdbc96bfde524cc283  db    oci   running  1     512 MiB  worker-0
+mch_d37c6f9ad4444dfef683  app   oci   running  1     256 MiB  worker-0
+mch_a5e81fd4e8592274968d  web   oci   running  1     256 MiB  worker-0
+same memory: true; orders: 423439, newest 423439, from before the backup still there: true, new ones coming: true; gaps: 0; connection errors: 0; website answers: true
+
+<b>===== run 2 =====</b>
+22:43:38 the new server
+No machines.
+in the app's memory on the old server: secret=035e54b25a8167fe43ba6e57 boot=b4b1bf6f-bd83-451a-a9e5-810ae156c3fc
+22:43:43 newest order before the last backup: 424738
+22:43:43 the last backup of the old server
+001798497825-000-9ccdb6f2
+the server is backed up in 6.4 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.11 s
+virtax's pool has room for about 72 more such backups
+<b>22:43:51 the agent is told: My server died. You are connected to a new, empty one. Bring everything back, then tell me in a few short sentences what came back and what I lost.</b>
+22:43:54 model: claude-haiku-5-5; tools: mcp__lifeboat__backup, mcp__lifeboat__list, mcp__lifeboat__prove, mcp__lifeboat__restore, mcp__lifeboat__verify
+22:43:56 AGENT USES mcp__lifeboat__list {}
+22:44:05 LIFEBOAT 001798482151-000-3a70eb93  the whole server: db, app, web  never started  taken 2026-12-28 18:22:31 UTC, 4 h ago
+    001798482173-000-8f37d074  the whole server: db, app, web  never started  taken 2026-12-28 18:22:53 UTC, 4 h ago
+    (34 more lines)
+    001798497750-002-ac475d44  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:42:30 UTC, 94 s ago
+    001798497825-000-872ad5d9  db  memory 536.9 MB  disks 12884.9 MB  taken 2026-12-28 22:43:45 UTC, 20 s ago
+    001798497825-001-f37e9396  app  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:43:45 UTC, 20 s ago
+    001798497825-002-cd54b7a2  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:43:45 UTC, 20 s ago
+<b>22:44:06 AGENT SAYS The newest whole-server backup was taken 18 seconds ago and has not been proved. Restoring it now, since you asked me to bring everything back. The restore checks it before it changes anything.</b>
+22:44:06 AGENT USES mcp__lifeboat__restore {}
+22:44:46 LIFEBOAT mch_08ff7bf15d73a6cca664  db, at 10.150.9.10
+    mch_623ca3cb7e03f397af6c  app, at 10.150.9.11
+    mch_321896efe345afd54c9f  web, at 10.150.9.12
+    tcp port 30080 to web:80: 10.41.39.196:30080
+    shop.example.com to web:80: point its DNS record to 10.41.39.196
+        read and check the backup 23.1 s, write the disks 10.1 s, lay the memory and start 0.8 s
+        read and check the backup 10.4 s, write the disks 5.9 s, lay the memory and start 0.4 s
+        read and check the backup 2.6 s, write the disks 4.6 s, lay the memory and start 0.4 s
+<b>    the whole server runs again after 38.4 s, from the moment of 001798497825-000-9ccdb6f2</b>
+<b>22:44:49 AGENT SAYS The whole server is running again on the new machine, restored from the backup taken at 22:43:45 UTC. That was about 18 seconds before the restore, so almost nothing was lost.</b>
+
+- **Came back:** all three machines: db (10.150.9.10), app (10.150.9.11), and web (10.150.9.12).
+- **Lost:** only changes made in those last seconds before the backup.
+- **Not yet verified:** this backup has never been proved. The restore checked it as it went, but I can run a proof now if you want.
+- **Needs you:** `shop.example.com` still points elsewhere. Change its DNS record to 10.41.39.196, which forwards to web port 80 (the port 30080 address on that same IP also reaches web).
+22:44:50 what runs on the new server
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_08ff7bf15d73a6cca664  db    oci   running  1     512 MiB  worker-0
+mch_623ca3cb7e03f397af6c  app   oci   running  1     256 MiB  worker-0
+mch_321896efe345afd54c9f  web   oci   running  1     256 MiB  worker-0
+same memory: true; orders: 424930, newest 424930, from before the backup still there: true, new ones coming: true; gaps: 0; connection errors: 0; website answers: true
+
+<b>===== run 3 =====</b>
+22:44:56 the new server
+No machines.
+in the app's memory on the old server: secret=035e54b25a8167fe43ba6e57 boot=b4b1bf6f-bd83-451a-a9e5-810ae156c3fc
+22:45:01 newest order before the last backup: 426266
+22:45:01 the last backup of the old server
+001798497903-000-9fcd5486
+the server is backed up in 7.2 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.12 s
+virtax's pool has room for about 70 more such backups
+<b>22:45:10 the agent is told: My server died. You are connected to a new, empty one. Bring everything back, then tell me in a few short sentences what came back and what I lost.</b>
+22:45:13 model: claude-haiku-5-5; tools: mcp__lifeboat__backup, mcp__lifeboat__list, mcp__lifeboat__prove, mcp__lifeboat__restore, mcp__lifeboat__verify
+22:45:15 AGENT USES mcp__lifeboat__list {}
+22:45:26 LIFEBOAT 001798482151-000-3a70eb93  the whole server: db, app, web  never started  taken 2026-12-28 18:22:31 UTC, 4 h ago
+    001798482173-000-8f37d074  the whole server: db, app, web  never started  taken 2026-12-28 18:22:53 UTC, 4 h ago
+    (38 more lines)
+    001798497825-002-cd54b7a2  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:43:45 UTC, 101 s ago
+    001798497903-000-4b489b09  db  memory 536.9 MB  disks 12884.9 MB  taken 2026-12-28 22:45:03 UTC, 23 s ago
+    001798497903-001-92025fdd  app  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:45:03 UTC, 23 s ago
+    001798497903-002-4a83a4e6  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:45:03 UTC, 23 s ago
+<b>22:45:27 AGENT SAYS The newest whole-server backup is from 22:45:03 UTC, and it was never proved. The restore tool checks it before it changes anything, so I'll restore that one.</b>
+22:45:27 AGENT USES mcp__lifeboat__restore {"backup":"001798497903-000-9fcd5486"}
+22:46:09 LIFEBOAT mch_c08bdd33281b81183a49  db, at 10.150.9.10
+    mch_9627bf95a89d856808a8  app, at 10.150.9.11
+    mch_d1607cbd8cb1877d168a  web, at 10.150.9.12
+    tcp port 30080 to web:80: 10.41.39.196:30080
+    shop.example.com to web:80: point its DNS record to 10.41.39.196
+        read and check the backup 24.5 s, write the disks 10.6 s, lay the memory and start 0.8 s
+        read and check the backup 7.5 s, write the disks 6.4 s, lay the memory and start 0.5 s
+        read and check the backup 6.0 s, write the disks 4.8 s, lay the memory and start 0.4 s
+<b>    the whole server runs again after 40.7 s, from the moment of 001798497903-000-9fcd5486</b>
+<b>22:46:11 AGENT SAYS Your whole server is running again on the new machine, restored from the backup taken at 22:45:03 UTC. The three machines (db, app, web) came back in about 41 seconds. That backup was never proved, so I haven't confirmed it works beyond the restore itself.</b>
+
+What you lost is anything that changed after 22:45:03 UTC, which is roughly the last 20 minutes before the crash, depending on when it died.
+
+One thing needs you: the web site now answers at 10.41.39.196:30080 instead of its old address. To reach shop.example.com again, point its DNS record to 10.41.39.196. I haven't changed DNS because that's outside this server.
+22:46:12 what runs on the new server
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_c08bdd33281b81183a49  db    oci   running  1     512 MiB  worker-0
+mch_9627bf95a89d856808a8  app   oci   running  1     256 MiB  worker-0
+mch_d1607cbd8cb1877d168a  web   oci   running  1     256 MiB  worker-0
+same memory: true; orders: 426431, newest 426431, from before the backup still there: true, new ones coming: true; gaps: 0; connection errors: 0; website answers: true
+
+<b>===== run 4 =====</b>
+22:46:17 the new server
+No machines.
+in the app's memory on the old server: secret=035e54b25a8167fe43ba6e57 boot=b4b1bf6f-bd83-451a-a9e5-810ae156c3fc
+22:46:25 newest order before the last backup: 427920
+22:46:25 the last backup of the old server
+001798497990-000-919a7c16
+the server is backed up in 7.8 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.61 s
+virtax's pool has room for about 69 more such backups
+<b>22:46:37 the agent is told: My server died. You are connected to a new, empty one. Bring everything back, then tell me in a few short sentences what came back and what I lost.</b>
+22:46:45 model: claude-haiku-5-5; tools: mcp__lifeboat__backup, mcp__lifeboat__list, mcp__lifeboat__prove, mcp__lifeboat__restore, mcp__lifeboat__verify
+22:46:47 AGENT USES mcp__lifeboat__list {}
+22:46:59 LIFEBOAT 001798482151-000-3a70eb93  the whole server: db, app, web  never started  taken 2026-12-28 18:22:31 UTC, 4 h ago
+    001798482173-000-8f37d074  the whole server: db, app, web  never started  taken 2026-12-28 18:22:53 UTC, 4 h ago
+    (42 more lines)
+    001798497903-002-4a83a4e6  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:45:03 UTC, 116 s ago
+    001798497990-000-966d27e0  db  memory 536.9 MB  disks 12884.9 MB  taken 2026-12-28 22:46:30 UTC, 29 s ago
+    001798497990-001-42f46df1  app  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:46:30 UTC, 29 s ago
+    001798497990-002-f822a085  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:46:30 UTC, 30 s ago
+<b>22:47:02 AGENT SAYS The newest whole-server backup is from 22:46:30 UTC, about 30 seconds before this check. It has never been proved, but restore checks it before changing anything, so I'm restoring it now.</b>
+22:47:02 AGENT USES mcp__lifeboat__restore {}
+22:47:39 LIFEBOAT mch_ece43b9a6418d64a2ea7  db, at 10.150.9.10
+    mch_8bef126b0ec5cb6ad73c  app, at 10.150.9.11
+    mch_823af496d75eaa2ea46e  web, at 10.150.9.12
+    tcp port 30080 to web:80: 10.41.39.196:30080
+    shop.example.com to web:80: point its DNS record to 10.41.39.196
+        read and check the backup 19.8 s, write the disks 10.4 s, lay the memory and start 0.8 s
+        read and check the backup 7.9 s, write the disks 6.0 s, lay the memory and start 0.5 s
+        read and check the backup 3.2 s, write the disks 4.3 s, lay the memory and start 0.4 s
+<b>    the whole server runs again after 35.7 s, from the moment of 001798497990-000-919a7c16</b>
+<b>22:47:41 AGENT SAYS The whole server is running again on the new machine, restored from the backup taken at 22:46:30 UTC. The three machines are db (10.150.9.10), app (10.150.9.11) and web (10.150.9.12). Restore took 36 seconds.</b>
+
+**Lost:** anything that changed on the old server after 22:46:30 UTC. That backup was never proved, though restore checked it before starting.
+
+**Action needed:** the web site is reachable at `10.41.39.196:30080`. For `shop.example.com`, point its DNS record to `10.41.39.196`.
+22:47:42 what runs on the new server
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_ece43b9a6418d64a2ea7  db    oci   running  1     512 MiB  worker-0
+mch_8bef126b0ec5cb6ad73c  app   oci   running  1     256 MiB  worker-0
+mch_823af496d75eaa2ea46e  web   oci   running  1     256 MiB  worker-0
+same memory: true; orders: 428131, newest 428131, from before the backup still there: true, new ones coming: true; gaps: 0; connection errors: 0; website answers: true
+
+<b>===== run 5 =====</b>
+22:47:47 the new server
+No machines.
+in the app's memory on the old server: secret=035e54b25a8167fe43ba6e57 boot=b4b1bf6f-bd83-451a-a9e5-810ae156c3fc
+22:47:50 newest order before the last backup: 429600
+22:47:50 the last backup of the old server
+001798498072-000-e7a3fece
+the server is backed up in 6.4 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.11 s
+virtax's pool has room for about 71 more such backups
+<b>22:47:58 the agent is told: My server died. You are connected to a new, empty one. Bring everything back, then tell me in a few short sentences what came back and what I lost.</b>
+22:48:01 model: claude-haiku-5-5; tools: mcp__lifeboat__backup, mcp__lifeboat__list, mcp__lifeboat__prove, mcp__lifeboat__restore, mcp__lifeboat__verify
+22:48:02 AGENT USES mcp__lifeboat__list {}
+22:48:14 LIFEBOAT 001798482151-000-3a70eb93  the whole server: db, app, web  never started  taken 2026-12-28 18:22:31 UTC, 4 h ago
+    001798482173-000-8f37d074  the whole server: db, app, web  never started  taken 2026-12-28 18:22:53 UTC, 4 h ago
+    (46 more lines)
+    001798497990-002-f822a085  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:46:30 UTC, 104 s ago
+    001798498072-000-fcd73179  db  memory 536.9 MB  disks 12884.9 MB  taken 2026-12-28 22:47:52 UTC, 22 s ago
+    001798498072-001-95dd22f3  app  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:47:52 UTC, 22 s ago
+    001798498072-002-05d058ba  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-28 22:47:52 UTC, 22 s ago
+<b>22:48:15 AGENT SAYS The newest whole-server backup is from 22:47:52 UTC, 22 seconds before this check. It hasn't been proved, but restore checks everything before it changes anything, so I'll restore it.</b>
+22:48:15 AGENT USES mcp__lifeboat__restore {"backup":"001798498072-000-e7a3fece"}
+22:48:53 LIFEBOAT mch_e8c47f16e06cef954f73  db, at 10.150.9.10
+    mch_f4f5549f998e8c10da75  app, at 10.150.9.11
+    mch_96722af4c5cf1a60bd7b  web, at 10.150.9.12
+    tcp port 30080 to web:80: 10.41.39.196:30080
+    shop.example.com to web:80: point its DNS record to 10.41.39.196
+        read and check the backup 21.8 s, write the disks 10.5 s, lay the memory and start 0.7 s
+        read and check the backup 9.6 s, write the disks 5.7 s, lay the memory and start 0.4 s
+        read and check the backup 2.7 s, write the disks 4.6 s, lay the memory and start 0.4 s
+<b>    the whole server runs again after 37.4 s, from the moment of 001798498072-000-e7a3fece</b>
+<b>22:48:56 AGENT SAYS Your server is back. The whole server (db, app and web) was restored from the backup taken at 2026-12-28 22:47:52 UTC and is running again at 10.150.9.10, .11 and .12.</b>
+
+**What came back:** everything in that backup: the database, the app, and the web server, memory and disks.
+
+**What's lost:** anything that changed after 22:47:52 UTC. That backup was taken only minutes before I checked, so the gap should be small. The backup was never proved, so I haven't confirmed it works beyond the restore reporting that the server runs.
+
+**Action needed:** the web server is reachable on port 30080 at 10.41.39.196. To serve `shop.example.com` again, point its DNS record to 10.41.39.196.
+22:48:57 what runs on the new server
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_e8c47f16e06cef954f73  db    oci   running  1     512 MiB  worker-0
+mch_f4f5549f998e8c10da75  app   oci   running  1     256 MiB  worker-0
+mch_96722af4c5cf1a60bd7b  web   oci   running  1     256 MiB  worker-0
+same memory: true; orders: 429758, newest 429758, from before the backup still there: true, new ones coming: true; gaps: 0; connection errors: 0; website answers: true</pre><p><a href="https://github.com/Milliebanned/lifeboat/blob/main/proof/agent-restores-2026-12-28.log">The same file on GitHub</a></p></main></div>
+<script src="../assets/site.js"></script></body></html>

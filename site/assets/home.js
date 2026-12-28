@@ -16,10 +16,9 @@ if (!still) addEventListener("pointermove", e => { if (scrollY > innerHeight) re
 
 // The switch: who looks after the server.
 const root = document.documentElement; let who = "ai";
-const choose = (to, keep) => { who = to; root.dataset.for = to; document.querySelectorAll(".switch button").forEach(b => b.setAttribute("aria-pressed", b.dataset.to === to)); if (keep) history.replaceState(null, "", to === "human" ? "#human" : "#agent"); };
+const choose = (to, keep) => { who = sessionStorage.who = to; root.dataset.for = to; document.querySelectorAll(".switch button").forEach(b => b.setAttribute("aria-pressed", b.dataset.to === to)); if (keep) history.replaceState(null, "", to === "human" ? "#human" : "#agent"); };
 document.querySelectorAll(".switch button").forEach(b => b.onclick = () => { choose(b.dataset.to, true); last = -1; all(); });
-document.querySelectorAll("[data-start]").forEach(a => a.onclick = e => { e.preventDefault(); [...document.querySelectorAll(".start")].find(d => d.offsetHeight).scrollIntoView({ behavior: still ? "auto" : "smooth" }); });
-if (location.hash === "#human") choose("human");
+if (location.hash === "#human" || (!location.hash && sessionStorage.who === "human")) choose("human");
 
 // The film: pictures moved by the scroll, one set with the robot and one with the laptop.
 const film = $("film"), night = $("story"), sets = {}, N = 48; let last = -1, wanted = 0, came = false;

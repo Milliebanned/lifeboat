@@ -6,6 +6,45 @@ You tell your agent: *"My server died. Bring everything back."* About a minute l
 
 Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for people who host machines on a virtax server and for the AI agents that look after it. It copies every running machine at the same moment, memory and disks and processor state, encrypted before they leave the server. It starts copies of its backups, cut off from everything, to prove that they come back. And it brings a lost server back, for an agent over [MCP](https://modelcontextprotocol.io) or for a person with one command, `lifeboat restore`. It refuses anything that is missing or was changed, and says so.
 
+**Website:** [milliebanned.github.io/lifeboat](https://milliebanned.github.io/lifeboat/) · **For agents:** [llms.txt](site/llms.txt) · **Logs of every test:** [proof/](proof) · [Install it](#how-to-run-it)
+
+## In numbers
+
+| | |
+|---|---|
+| Times a lost or wiped server, or one of its machines, was brought back in a recorded test | **1,138** |
+| Of those, went on with their memory, in the middle of what they were doing | **1,108**. The other 30 were moved to a different processor, where memory cannot go on. Lifeboat refused, said why, and started them from their disks when told to |
+| Orders missing that were in the backup restored | **0** |
+| An AI agent, told in one sentence that the server died | **5 of 5** brought back, **52 to 62 s** after the sentence |
+| A real server, deleted for good at its provider | Its machines ran on another one **42 s** later |
+| The same loss 1,020 times on GitHub's public servers | **1,020 of 1,020** right in everything, **14.4 s** in the middle, 26.5 s at most |
+| How long the machines stand still for a backup | **0.25 s** in the middle of 1,020, 0.93 s at most |
+
+How the 1,138 add up: 1,020 rounds on one server and 48 to another, 40 rounds of the whole shop and 20 of single machines on our own servers, 2 large machines, 7 by an AI agent (5 in a row, and 2 tries before that), and the deleted server. Each has its raw log or results in [proof/](proof).
+
+## The problem, and who asked for it
+
+**A hosting company told virtax's own team.** [MeghLabs](https://github.com/boxd-sh/virtax/issues/2391), a small hosting operator in Bangladesh, wrote on virtax's issue page on 26 December 2026:
+
+> We run a small hosting service for other people, and this is the gap we felt first: the data was safe inside, but there was no door to carry it out through.
+
+Their first reason was a backup outside the cluster: a small operator has *"no supported way to get the bytes out"*. **virtax's team answered the same day: "We will do this"**, by exporting a disk and by mounting a block device, with *"no date for it yet"*, and said that they prefer such things in plug-ins and services beside the cluster. The request was still open on 28 December. Ten days earlier the same company had [asked boxd](https://github.com/boxd-sh/virtax/issues/1384) to warn people whose backups are off, because *"if a machine is lost, website/mail/files cannot be recovered"* (that one was about boxd's cloud).
+
+Lifeboat works beside the cluster, today, without a change to virtax. It carries out the disks they asked for (`lifeboat extract` writes them as files), and also what they did not ask for: the memory, the running programs, and the whole server back on another one.
+
+**It is not only them:**
+
+- virtax's own guide says to copy its state and its pool at the same quiet moment, ["with every machine stopped or hibernated"](https://docs.virtax.dev/setup/backups.md). Lifeboat does it while they run.
+- **AI agents now break servers too.** In April 2026 a coding agent deleted the production database of PocketOS, and in the same call all its backups, because they were kept on the same volume. It took 9 seconds. The newest copy left was three months old, until the provider recovered the data two days later ([Computing](https://www.computing.co.uk/news/2026/ai/ai-coding-agent-goes-rogue)). So a backup has to be somewhere else, and an agent's tools should not be able to delete it. Lifeboat's cannot.
+- Backups are a target. Of organisations hit by ransomware, 94% said the attackers went for their backups too, and 57% of those attempts worked ([Sophos](https://www.sophos.com/en-us/blog/the-impact-of-compromised-backups-on-ransomware-outcomes), survey of 2,974 people, early 2024).
+- Nearly one in four organisations have never tested a full recovery ([Arcserve](https://www.arcserve.com/blog/7-data-resilience-statistics-for-2027-it-planning)).
+
+## What it does with virtax, how hard that is, how it is built
+
+- **What it does with virtax.** It captures every machine of a server at one moment with virtax's points, reads the frozen layers from virtax's storage pool, and later gives a new virtax machine the memory, disks and processor state of the old one, through virtax's own monitor and host module. virtax itself is not changed. [More](#how-it-uses-virtax)
+- **What is hard.** One moment for all machines, so that open connections between them survive. The right order of layers, which their names do not tell. Handing memory to a machine in the instant virtax starts it, without ever standing in the way of machines that run. And leaving nothing half-done when it is killed at any point.
+- **How it is built.** One Rust program. 56 tests and one longer one, which together change a stored backup in 2,736 ways. Every fault that our tests found is [written down](#what-went-wrong-and-what-was-done), with what was done. [Files](#tests-and-code)
+
 ## An agent brings a server back
 
 This is what a Claude agent did with one sentence, an empty server and nothing but Lifeboat's tools ([log](proof/agent-restores-2026-12-28.log), [script](proof/agent-restores.sh)). It was told: *"My server died. You are connected to a new, empty one. Bring everything back, then tell me in a few short sentences what came back and what I lost."*
@@ -23,6 +62,18 @@ In every run it listed the backups, took the newest, restored it, and said when 
 What this does not show: the new server stood ready, with virtax, Lifeboat, the key and the same model of processor. The old server went on running where the agent could not reach it, so that the two could be compared. That a server which is really deleted comes back is shown [below](#proof-that-it-works), with a person's one command.
 
 **The agent found faults that we had not.** In a [first run](proof/agent-restores-first-tries-2026-12-28.log) it said that it could not tell how much was lost, because Lifeboat did not say when a backup was taken. Now it does. In a second run it passed over the newest backup for one that was 3 minutes older, because only the older one had been proved. Lifeboat now tells agents that a restore checks everything itself, and that the newest backup loses the least. The 5 runs above came after that.
+
+**How the agent does it.** Run 1, from the [log](proof/agent-restores-2026-12-28.log):
+
+| Seconds | What happened |
+|---|---|
+| 0 | The agent is told that the server died |
+| 4 | It asks Lifeboat for `list`, and sees every backup and when it was taken |
+| 14 | It calls `restore`. Lifeboat takes the newest backup, checks every piece of it, makes the networks, disks and machines on the new server, and gives each its memory |
+| 52 | The whole server runs. Lifeboat's answer names each machine, its address, and the DNS record to change |
+| 56 | The agent says what came back, what was lost, and what only the owner can do |
+
+The agent chooses what to do and explains it. The hard part is in Lifeboat, so a small model is enough.
 
 **Connect your agent.** With Lifeboat's settings in `/etc/lifeboat.env` on the server, this connects Claude Code to it, over your own SSH connection:
 
@@ -58,13 +109,6 @@ Every number links to the raw results, and the tests can be run again by anyone 
 | **A backup is known to work before it is needed** | Lifeboat starts a cut-off copy of it and looks. 42 of 42 proved good in 20 minutes on a schedule ([log](proof/schedule-2026-12-27.log)) |
 | **A damaged or changed backup is refused** | 2,736 changes to a store: every one that touched something a backup needs was refused ([test](tests/attacks.rs)) |
 | **It runs without an account of ours, or any service** | One program, open source, your own storage: a folder or an S3 bucket |
-
-## The problem
-
-- virtax can bring a disk in, but has no command to take one out. A small hosting service asked for this: *"no supported way to get the bytes out"* ([boxd-sh/virtax#2391](https://github.com/boxd-sh/virtax/issues/2391)).
-- virtax's own guide says to copy its state and its pool at the same quiet moment, ["with every machine stopped or hibernated"](https://docs.virtax.dev/setup/backups.md).
-- Backups are a target. Of organisations hit by ransomware, 94% said the attackers went for their backups too, and 57% of those attempts worked ([Sophos](https://www.sophos.com/en-us/blog/the-impact-of-compromised-backups-on-ransomware-outcomes), survey of 2,974 people, early 2024).
-- Nearly one in four organisations have never tested a full recovery ([Arcserve](https://www.arcserve.com/blog/7-data-resilience-statistics-for-2027-it-planning)).
 
 ## Who it is for
 
@@ -337,7 +381,10 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 | When the server is gone | The database is restored | Gone too | **All machines go on elsewhere** |
 | At most lost | Seconds: it sends the database's log all the time. **Better than Lifeboat here** | | The time between two backups |
 
-If a Postgres database is all you have, a tool that sends its log is the better choice. Lifeboat is for everything else on the server as well. The closest projects:
+If a Postgres database is all you have, a tool that sends its log is the better choice. Lifeboat is for everything else on the server as well. 
+**Other backup tools for AI agents exist, for other platforms.** Google Cloud's Backup and DR [lets an agent restore](https://docs.cloud.google.com/backup-disaster-recovery/docs/integrations/remote-mcp) a VM or a disk, and [its tools can delete backups too](https://docs.cloud.google.com/backup-disaster-recovery/docs/reference/mcp). Veeam's [announcement](https://www.veeam.com/blog/veeam-intelligence-mcp-server.html) calls its server read-only for now. Among about 120 public virtax hackathon projects whose READMEs we searched on 28 December, three others name MCP, and none of them for backup. So an agent that restores is not new in itself. New here is what comes back: the whole virtax server, still running.
+
+The closest projects:
 
 | | Difference |
 |---|---|
@@ -350,7 +397,7 @@ Ferry showed before us that a machine can go on in another virtax cluster with i
 ## Tests and code
 
 ```bash
-cargo test                          # 56 tests on Linux, about a minute
+cargo test                          # 56 tests on Linux, about two minutes
 cargo test --release -- --ignored   # exchanges every object for every other one
 ```
 
