@@ -90,7 +90,7 @@ export AWS_ENDPOINT_URL=https://storage.example.com AWS_REGION=auto
 export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
 ```
 
-Everything is encrypted before it is sent. 32 pieces travel at once, and a backup is only entered in the store when all its pieces have arrived. Give each server a folder of its own. Tested with the [Versity S3 Gateway](https://github.com/versity/versitygw) on the same server; not yet with a bucket far away.
+Everything is encrypted before it is sent. 32 pieces travel at once, and a backup is only entered in the store when all its pieces have arrived. Give each server a folder of its own. Tested with Cloudflare R2, and with the [Versity S3 Gateway](https://github.com/versity/versitygw).
 
 **On a schedule.** This backs up and proves every 15 minutes, until it is ended. `--on-trouble` runs a command when a backup fails or does not prove good, with the reason in `LIFEBOAT_TROUBLE`:
 
@@ -172,6 +172,7 @@ Lifeboat looks before each backup. When fewer than 500 more fit it says how many
 | The storage ended in the middle of a backup | Tried 6 times, then said so. No half backup was left, the machines ran, and the next backup was whole |
 | Lifeboat killed in the middle of a backup | The same |
 | An object removed from the bucket | `verify` refused and named it |
+| The same shop from Frankfurt to Cloudflare R2, a real bucket elsewhere | 21.7 s for the first backup, 4.0 and 4.2 s for the next, machines paused for 0.13 to 0.14 s. All 9 machine backups read back and checked: 1,892 MB in 46.7 s |
 | A wrong key for the storage, no such bucket | Refused, with the storage's own words |
 
 **Backing up.** Measured on 27 December 2026 on one small server (2 CPUs, 8 GB, virtax 0.1.23), with one running machine of 256 MiB memory and a 10 GiB disk.
@@ -249,6 +250,7 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 |---|---|
 | Backups one right after another: after 107 of them, in under 5 minutes, virtax's pool was full, and the database machine **stayed paused** ([log](proof/non-stop-until-full-2026-12-28.txt), where lines without times are failures) | Lifeboat looks for room first and refuses while everything still runs |
 | `restore` met a stopped machine of the same name, passed it over, and said that the whole server ran | It says `NOT RESTORED`, and why |
+| A database that wrote for 50 minutes without a backup could not be backed up any more: virtax had given back an old piece of its log, and Lifeboat took the leftover for damage | Leftovers are told from what is in use. What is missing is still refused ([test](tests/attacks.rs)) |
 | On another processor virtax started machines anew, without their memory, and `restore` called that a success | Refused, unless you ask for it with `--or-fresh`, and then marked `STARTED FRESH` |
 | One restore took 36 minutes, waiting for a registry | Limits on every wait, and three registries |
 | After 23 proofs in one process virtax no longer reached two machines | Lifeboat never stands between virtax and a machine that runs |
@@ -295,7 +297,7 @@ Ferry showed before us that a machine can go on in another virtax cluster with i
 ## Tests and code
 
 ```bash
-cargo test                          # 51 tests on Linux, about a minute
+cargo test                          # 52 tests on Linux, about a minute
 cargo test --release -- --ignored   # exchanges every object for every other one
 ```
 
@@ -325,7 +327,7 @@ cargo test --release -- --ignored   # exchanges every object for every other one
 - A proof runs on the same server, so it needs room there for a copy of every machine. Copies have other addresses than the real machines: connections between them are not kept as in a restore, and a program that knows another machine only by its address does not find it.
 - A proof without a check of yours says that the machine went on, and not that its programs are well.
 - The largest machine tested had 10 GB of memory.
-- A bucket at a real provider is not tested yet. A bucket has no lock: two servers must not write to one folder of it.
+- A bucket has no lock: two servers must not write to one folder of it.
 - Removing old backups: with a schedule, the store grows until you make room. In the 20 minutes above it grew by 338 MB.
 - Room in virtax's pool is not given back while a machine runs (see [What it costs](#what-it-costs)).
 - Only x86-64 machines started from container images have been tested.

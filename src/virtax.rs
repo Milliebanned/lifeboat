@@ -309,7 +309,9 @@ impl Virtax {
             let layers = layers(&run("virtax-control", &["--config", control, "layers", &volume])?)?;
             for (layer, granted) in &layers {
                 let here = pool.segments(layer);
-                ensure!(here == *granted, "virtax gave layer {layer} {granted} segments, and the pool has {here}");
+                // More is no harm: virtax gives back pieces of a log that nothing reads any more, and their headers stay
+                // until the place is used again. What the layer's own map names is what is read, and is checked.
+                ensure!(here >= *granted, "virtax gave layer {layer} {granted} segments, and the pool has {here}");
             }
             disks.push((block, size, layers.into_iter().map(|(layer, _)| layer).collect()));
         }

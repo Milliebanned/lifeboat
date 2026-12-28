@@ -216,6 +216,21 @@ fn damage(quarter: u64) -> (u32, u32) {
 }
 
 #[test]
+fn pieces_of_a_log_that_were_given_back_change_nothing() {
+    let (place, mut machine) = (Place::new(), Machine::new(9));
+    let layers: Vec<_> = machine.wanted().disks.into_iter().flat_map(|(_, _, layers)| layers).collect();
+    assert!(!layers.is_empty());
+    for (index, layer) in layers.iter().enumerate() {
+        // An old piece of the log, as virtax leaves it, and old checkpoints, of which there may be two alike.
+        machine.pool.segment(layer, 1, 1000 + index as u32, &[0xA5; 9000]);
+        machine.pool.segment(layer, 5, 0, &[0x5A; 9000]);
+        machine.pool.segment(layer, 5, 0, &[0x3C; 9000]);
+    }
+    let (backup, _) = place.back_up(&machine, 1).unwrap();
+    assert!(machine.is_in(&place.restored(&backup.name).unwrap()));
+}
+
+#[test]
 fn a_segment_that_is_there_twice_is_refused() {
     let mut machine = Machine::new(12);
     let at = machine.pool.0.len() as u64;

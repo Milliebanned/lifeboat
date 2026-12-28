@@ -45,7 +45,7 @@ fn block(magic: &[u8; 4], fields: &[(usize, &[u8])]) -> Vec<u8> {
 pub struct Fake(pub Vec<u8>);
 
 impl Fake {
-    fn segment(&mut self, layer: &str, kind: u8, ordinal: u32, contents: &[u8]) {
+    pub fn segment(&mut self, layer: &str, kind: u8, ordinal: u32, contents: &[u8]) {
         let at = self.0.len() as u64;
         let header = block(b"VXSG", &[
             (6, &[kind]),
