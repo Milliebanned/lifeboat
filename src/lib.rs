@@ -10,6 +10,7 @@ pub mod backup;
 pub mod bucket;
 pub mod format;
 pub mod handover;
+pub mod mcp;
 pub mod part;
 pub mod pool;
 pub mod prove;

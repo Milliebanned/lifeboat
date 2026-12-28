@@ -149,6 +149,12 @@ enum Does {
         #[command(flatten)]
         at: At,
     },
+    /// Let an AI agent list, back up, prove and verify, over the Model Context Protocol on standard input and output
+    Mcp {
+        /// Let the agent restore as well
+        #[arg(long)]
+        allow_restore: bool,
+    },
     /// Listens at a socket for one of virtax's monitors while a restore stands there
     #[command(hide = true)]
     Listen { monitor: i32, worker: String },
@@ -420,9 +426,12 @@ fn main() -> Result<()> {
     if let Does::Listen { monitor, worker } = does {
         return lifeboat::handover::listen_for(monitor, &worker);
     }
+    if let Does::Mcp { allow_restore } = does {
+        return lifeboat::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), allow_restore);
+    }
     lifeboat::end_in_order()?;
     match does {
-        Does::Listen { .. } => {}
+        Does::Listen { .. } | Does::Mcp { .. } => {}
         Does::Init(At { store, key }) => {
             if !key.exists() {
                 make_key(&key)?;
