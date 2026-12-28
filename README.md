@@ -4,7 +4,22 @@
 
 Lifeboat is off-site backup for [virtax](https://virtax.dev). It is for people who run other people's machines on a small virtax cluster and need a copy of them somewhere else. One command copies every running machine of a server at the same moment: memory, disks and processor state, encrypted before they leave it. One command starts them all again on another server where they left off: same memory, same programs, same addresses, and the connections between them still open. It refuses to restore anything that is missing or was changed. And it does not wait for the disaster to find out: on a schedule, it backs up and then starts a copy of every backup, cut off from everything, to prove that it comes back.
 
-> **Where it stands (27 December 2026).** Working today: backing up a whole server or one machine, the encrypted store, checking it, a schedule, a test start of every backup, and starting everything again on a new server. See [What is not finished](#what-is-not-finished).
+## The evidence, in short
+
+Every number links to the raw results, and the tests can be run again by anyone with a GitHub account ([workflow](.github/workflows/rounds.yml), [scripts](proof/rounds)). What failed is told too, under [What went wrong](#what-went-wrong-and-what-was-done).
+
+| Claim | Evidence |
+|---|---|
+| **A whole server is lost and comes back, still running** | **1,020 of 1,020 times** on 17 of GitHub's public servers, on six models of processor ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52307514318), [one line for each round](proof/github-same-server-2026-12-28.jsonl)). Same memory, same processes. Median 14.4 s, slowest 26.5 s |
+| **Nothing sold is lost** | In those 1,020 rounds the shop's database held 4,118,889 orders in all when counted after each restore: 0 missing. An unfinished purchase was still open and could be finished, all 1,020 times |
+| **Connections between machines survive** | The app's one connection to the database, never opened again by the app, had 0 errors in 1,020 rounds |
+| **It works on another server, not only the same one** | 48 restores on newly made servers with their own virtax and keys: 18 went on with their memory. **30 could not, because the processor differed**: each was refused with the reason, and then started from its disks when told to, with every order that was in the backup ([results](proof/github-new-server-2026-12-28.jsonl)) |
+| **Large machines too** | 10 GB of memory with 6 GB of random data in it, and 6 GB more on disk: every byte the same, paused for 0.23 s ([results](proof/github-big-machines-2026-12-28.jsonl)) |
+| **Customers hardly notice a backup** | All machines stand still together for 0.25 s (median of 1,020; longest 0.93 s) |
+| **Seconds are lost, not hours** | A backup every 5 s, with test starts beside it: 14 backups in 70 s, each done in 2.4 to 3.5 s ([log](proof/every-5-seconds-2026-12-28.log)). virtax's pool limits for how long: see [What it costs](#what-it-costs) |
+| **A backup is known to work before it is needed** | Lifeboat starts a cut-off copy of it and looks. 42 of 42 proved good in 20 minutes on a schedule ([log](proof/schedule-2026-12-27.log)) |
+| **A damaged or changed backup is refused** | 2,736 changes to a store: every one that touched something a backup needs was refused ([test](tests/attacks.rs)) |
+| **It runs without an account of ours, or any service** | One program, open source, your own storage: a folder or an S3 bucket |
 
 ## The problem
 
@@ -22,7 +37,7 @@ Lifeboat is off-site backup for [virtax](https://virtax.dev). It is for people w
 
 ## Why use it
 
-virtax's points and disk copies are fast, but they stay in the same pool: lose the pool and they are gone. A backup program inside each machine copies files, not running programs, and has to be set up in every machine. Lifeboat works from outside, needs nothing in the machine, and keeps what the programs had in memory. It is free. It costs you storage for the backups, and a key you must keep safe.
+virtax's points and disk copies are fast, but they stay in the same pool: lose the pool and they are gone. A backup program inside each machine copies files, not running programs, and has to be set up in every machine. A database's own backup saves that database, not the rest of the server. Lifeboat works from outside, needs nothing in the machine, treats every program alike, and keeps what the programs had in memory. It is free. It costs you storage for the backups, and a key you must keep safe.
 
 ## How it works
 
@@ -56,7 +71,8 @@ sudo install target/release/lifeboat /usr/local/bin/
 Run it on the server, as root, with `vx` able to reach your cluster:
 
 ```bash
-export LIFEBOAT_STORE=/mnt/elsewhere/backups LIFEBOAT_KEY=/root/lifeboat.key
+export LIFEBOAT_STORE=/mnt/elsewhere/backups   # or s3://bucket/folder, see below
+export LIFEBOAT_KEY=/root/lifeboat.key
 lifeboat init                      # makes the store, and a key if there is none
 lifeboat backup                    # every running machine, public ports and host names
 lifeboat backup shop               # or one machine, by name or id
@@ -66,11 +82,23 @@ lifeboat verify                    # every backup, or name one
 lifeboat extract shop --to ./shop  # its newest backup, as files
 ```
 
+**In a bucket.** Any storage that speaks S3 will do. Give it the variables other tools use as well; the endpoint is only needed when the storage is not Amazon's:
+
+```bash
+export LIFEBOAT_STORE=s3://my-backups/server-1
+export AWS_ENDPOINT_URL=https://storage.example.com AWS_REGION=auto
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+```
+
+Everything is encrypted before it is sent. 32 pieces travel at once, and a backup is only entered in the store when all its pieces have arrived. Give each server a folder of its own. Tested with the [Versity S3 Gateway](https://github.com/versity/versitygw) on the same server; not yet with a bucket far away.
+
 **On a schedule.** This backs up and proves every 15 minutes, until it is ended. `--on-trouble` runs a command when a backup fails or does not prove good, with the reason in `LIFEBOAT_TROUBLE`:
 
 ```bash
 lifeboat run --every 15m --on-trouble 'echo "$LIFEBOAT_TROUBLE" | mail -s "backup trouble" you@example.com'
 ```
+
+To back up more often than a proof takes, let the proofs go beside the backups: `lifeboat run --every 1m --prove-every 1h`.
 
 [examples/lifeboat.service](examples/lifeboat.service) runs it as a systemd service.
 
@@ -98,13 +126,53 @@ vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper
 
 | Variable | What it is |
 |---|---|
-| `LIFEBOAT_STORE` | The folder for backups, for example a mounted disk from another server (or `--store`) |
+| `LIFEBOAT_STORE` | Where backups go: a folder, for example a mounted disk from another server, or `s3://bucket/folder` (or `--store`) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ENDPOINT_URL` | Only for a bucket |
 | `LIFEBOAT_KEY` | The key file (or `--key`) |
 | `VIRTAX_API`, `VIRTAX_API_KEY` | Used by `vx` to reach your cluster |
+
+### What it costs
+
+Storage for the backups, and room in virtax's own pool. Every backup leaves each disk that was written to with one more frozen layer of at least 64 MiB, and virtax merges such layers of memory but not of disks. So room in the pool, not Lifeboat's speed, decides how often you can back up:
+
+| A busy disk, backed up every | Takes from virtax's pool |
+|---|---|
+| 5 s | 45 GiB an hour |
+| 1 min | 3.8 GiB an hour |
+| 15 min | 6 GiB a day (up to 12, as machines are then captured twice) |
+
+Lifeboat looks before each backup. When fewer than 500 more fit it says how many, and when none fits it refuses **before it pauses anything**, and the machines run on. To get the room back, let the server come back from its backup once: removing the test shop and restoring it took the pool from 46.5 GB to 3.4 GB in use.
 
 **Keep a copy of the key away from the server.** Without it nobody can read the backups, you included.
 
 ## Proof that it works
+
+**On public servers.** Measured on 28 December 2026 by GitHub's own servers, each of which set up virtax, started the shop described below, backed it up, wiped it and brought it back, 60 times ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52307514318)).
+
+| What | Result |
+|---|---|
+| Rounds that were right in everything | 1,020 of 1,020 ([results](proof/github-same-server-2026-12-28.jsonl)) |
+| Time to bring the server back | 11.6 s at best, 14.4 s in the middle, 26.5 s at worst |
+| Time for a backup | 2.9 to 18.8 s, 7.5 s in the middle |
+| Left in virtax after the wipes | Nothing |
+| Processors | AMD EPYC 7763, 9V74 and 9V45; Intel Xeon 8370C, 8573C and 6975P-C |
+| To another server: same model of processor | 11 of 11 went on, in 12.1 to 18.3 s ([results](proof/github-new-server-2026-12-28.jsonl)) |
+| To another server: a newer AMD, or from the 7763 to the 9V74 | 7 of 7 went on |
+| To another server: Intel to AMD, AMD to Intel, or an older model | 30 of 30 refused, with the missing features named, in 11.4 to 20.2 s. With `--or-fresh` all 30 started from their disks in 31.9 to 42.2 s |
+| A machine of 10 GB, 12 GB of it random | Backup 233.5 s, paused 0.23 s, restore 243.4 s, every byte the same |
+| A machine of 4 GB, 4 GB of random data | Backup 43.3 s, paused 0.12 s, restore 57.3 s, every byte the same |
+
+**In a bucket.** Measured the same day in Frankfurt with an S3 storage on the same server.
+
+| What | Result |
+|---|---|
+| The first backup of the shop, and the next ones | 4.4 s, then 0.6 s |
+| Everything read back and checked | 943.5 MB in 0.7 s |
+| Wiped and brought back from the bucket | 12.5 s, same memory |
+| The storage ended in the middle of a backup | Tried 6 times, then said so. No half backup was left, the machines ran, and the next backup was whole |
+| Lifeboat killed in the middle of a backup | The same |
+| An object removed from the bucket | `verify` refused and named it |
+| A wrong key for the storage, no such bucket | Refused, with the storage's own words |
 
 **Backing up.** Measured on 27 December 2026 on one small server (2 CPUs, 8 GB, virtax 0.1.23), with one running machine of 256 MiB memory and a 10 GiB disk.
 
@@ -173,6 +241,19 @@ These tests found four faults, which are mended. A process of Lifeboat that prov
 
 The tests go further on a small pool made for them: 2,736 changes to the 48 objects of a store with two backups (bits flipped, cut, emptied, lengthened, removed, and each exchanged for every other). Every change to something a backup needs was refused. The other objects are shortcuts that only save time, and spoiling them does no harm. Damaging the pool itself 240 times never led to a wrong backup. The record of a whole server is tested the same way: with it or one of its backups removed, changed or exchanged, it does not open.
 
+## What went wrong, and what was done
+
+A test that finds nothing has not looked. These are the faults our own tests found, and all of them are mended:
+
+| Fault | Now |
+|---|---|
+| Backups one right after another: after 107 of them, in under 5 minutes, virtax's pool was full, and the database machine **stayed paused** ([log](proof/non-stop-until-full-2026-12-28.txt), where lines without times are failures) | Lifeboat looks for room first and refuses while everything still runs |
+| `restore` met a stopped machine of the same name, passed it over, and said that the whole server ran | It says `NOT RESTORED`, and why |
+| On another processor virtax started machines anew, without their memory, and `restore` called that a success | Refused, unless you ask for it with `--or-fresh`, and then marked `STARTED FRESH` |
+| One restore took 36 minutes, waiting for a registry | Limits on every wait, and three registries |
+| After 23 proofs in one process virtax no longer reached two machines | Lifeboat never stands between virtax and a machine that runs |
+| Killed at the wrong moment, a machine stayed paused | It goes on by itself, or at the next backup |
+
 ## How it uses virtax
 
 - **Points** give memory, disks and processor state of one moment, while the machine runs on.
@@ -193,6 +274,16 @@ The tests go further on a small pool made for them: 2,736 changes to the 48 obje
 
 ## What is new
 
+| | Database backup, such as [Akuda](https://github.com/linoxbt/Akuda) | virtax's points | **Lifeboat** |
+|---|---|---|---|
+| What is saved | One Postgres database | A machine | **Every running machine of the server, at one moment** |
+| Which programs | Postgres | Any | **Any, unchanged** |
+| What was in memory, open connections between machines | No | Memory, in the same pool | **Both** |
+| When the server is gone | The database is restored | Gone too | **All machines go on elsewhere** |
+| At most lost | Seconds: it sends the database's log all the time. **Better than Lifeboat here** | | The time between two backups |
+
+If a Postgres database is all you have, a tool that sends its log is the better choice. Lifeboat is for everything else on the server as well. The closest projects:
+
 | | Difference |
 |---|---|
 | virtax points and copies | Stay in the same pool |
@@ -204,7 +295,7 @@ Ferry showed before us that a machine can go on in another virtax cluster with i
 ## Tests and code
 
 ```bash
-cargo test                          # 42 tests, about a minute
+cargo test                          # 51 tests on Linux, about a minute
 cargo test --release -- --ignored   # exchanges every object for every other one
 ```
 
@@ -213,7 +304,8 @@ cargo test --release -- --ignored   # exchanges every object for every other one
 | `src/format.rs` | virtax's storage records |
 | `src/pool.rs` | Reads whole layers from the pool and checks them |
 | `src/part.rs` | Runs of data, and laying layers over each other |
-| `src/store.rs` | The encrypted store |
+| `src/store.rs` | The encrypted store, in a folder or a bucket |
+| `src/bucket.rs` | Speaks S3: signs, sends, lists, tries again |
 | `src/backup.rs` | One machine at one moment: store, check, write out |
 | `src/server.rs` | A whole server: which backups belong together, ports, host names, and bringing all of it back |
 | `src/restore.rs` | Makes the machine again, and removes everything if that fails |
@@ -232,10 +324,10 @@ cargo test --release -- --ignored   # exchanges every object for every other one
 - One server with all of virtax on it. A cluster of several servers is not tested.
 - A proof runs on the same server, so it needs room there for a copy of every machine. Copies have other addresses than the real machines: connections between them are not kept as in a restore, and a program that knows another machine only by its address does not find it.
 - A proof without a check of yours says that the machine went on, and not that its programs are well.
-- The largest machine tested had 512 MiB of memory.
-- Stores in S3-compatible buckets. Today a store is a folder.
+- The largest machine tested had 10 GB of memory.
+- A bucket at a real provider is not tested yet. A bucket has no lock: two servers must not write to one folder of it.
 - Removing old backups: with a schedule, the store grows until you make room. In the 20 minutes above it grew by 338 MB.
-- Each backup leaves virtax one more layer under a disk that was written to. The database machine had 252 layers at the end of that run, and nothing was slower for it. More are not tested.
+- Room in virtax's pool is not given back while a machine runs (see [What it costs](#what-it-costs)).
 - Only x86-64 machines started from container images have been tested.
 
 ## Licence

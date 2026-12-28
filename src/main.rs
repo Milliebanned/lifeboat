@@ -1,6 +1,7 @@
 //! `lifeboat`: off-site backup for virtax.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result, ensure};
@@ -96,6 +97,10 @@ enum Does {
         /// How often: 90s, 15m, 6h or 1d
         #[arg(long, value_parser = length)]
         every: Duration,
+        /// How often a backup is started to prove it: the newest one, while the next backups go on. After every backup when
+        /// left out
+        #[arg(long, value_parser = length, conflicts_with = "no_proof")]
+        prove_every: Option<Duration>,
         /// Only back up, and start nothing
         #[arg(long)]
         no_proof: bool,
@@ -229,9 +234,16 @@ fn put(store: &Store, pool: &Pool, wanted: lifeboat::backup::Wanted, taken: u64,
     Ok(backup.name)
 }
 
+/// So soon after a backup, the machines have written little that is not stored yet.
+const LATELY: Duration = Duration::from_secs(60);
+/// It is said when no more backups than this fit.
+const FEW: u64 = 500;
+
 fn back_up_all(store: &Store, virtax: &Virtax, pool: &Path, keep: bool, key: &Path) -> Result<()> {
     let since = Instant::now();
-    let moment = virtax.capture_all(pool)?;
+    // Written at the end of every backup.
+    let last = std::fs::metadata(remembered(key)).and_then(|it| it.modified()).ok().and_then(|it| it.elapsed().ok());
+    let moment = virtax.capture_all(pool, last.is_some_and(|ago| ago < LATELY))?;
     let taken = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
     let (outside, others) = Outside::read()?;
     let mut names = Vec::new();
@@ -254,6 +266,9 @@ fn back_up_all(store: &Store, virtax: &Virtax, pool: &Path, keep: bool, key: &Pa
         whole.outside.hosts.len(),
         moment.held_still.as_secs_f64(),
     );
+    if moment.more < FEW {
+        eprintln!("virtax's pool has room for about {} more such backups", moment.more);
+    }
     for (what, why) in &whole.left_out {
         eprintln!("not in this backup: {what} ({why})");
     }
@@ -429,13 +444,28 @@ fn main() -> Result<()> {
                 eprintln!("kept the point {}", point.keep());
             }
         }
-        Does::Run { every, no_proof, on_trouble, at, from, by } => {
+        Does::Run { every, prove_every, no_proof, on_trouble, at, from, by } => {
             few_heaps()?;
             // What cannot work at all is said at once, and not every so often.
             stored(&Store::open(&at.store, &at.key)?, &at.key)?;
-            keep_going(every, on_trouble.as_deref(), || {
-                back_up_now(&at, &from, false)?;
-                if no_proof { Ok(()) } else { prove_now(&at, &by, None) }
+            let trouble = on_trouble.as_deref();
+            let backed_up = AtomicBool::new(false);
+            let backed_up = &backed_up;
+            std::thread::scope(|scope| {
+                if let Some(prove_every) = prove_every {
+                    let (at, by) = (&at, &by);
+                    scope.spawn(move || {
+                        while !backed_up.load(Ordering::Relaxed) && !lifeboat::stopped() {
+                            std::thread::sleep(Duration::from_millis(200));
+                        }
+                        keep_going(prove_every, trouble, || prove_now(at, by, None));
+                    });
+                }
+                keep_going(every, trouble, || {
+                    back_up_now(&at, &from, false)?;
+                    backed_up.store(true, Ordering::Relaxed);
+                    if no_proof || prove_every.is_some() { Ok(()) } else { prove_now(&at, &by, None) }
+                });
             });
         }
         Does::Prove { backup, at, by } => prove_now(&at, &by, backup.as_deref())?,

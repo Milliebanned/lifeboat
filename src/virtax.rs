@@ -125,6 +125,26 @@ fn captured(before: &Chain, after: &Chain) -> Option<Vec<String>> {
     (*last == before.own && rest == before.under && after.size == before.size).then(|| after.under.clone())
 }
 
+/// The pieces virtax hands out its pool in.
+const SEGMENT: u64 = 64 << 20;
+/// What is left alone over what virtax keeps for itself.
+const SPARE: u64 = 2 << 30;
+
+/// How many more backups of this many disks fit in virtax's pool before it holds back the writes of disks it has.
+///
+/// Every freeze leaves each disk that was written to with one more layer, of a segment at least, and virtax merges those
+/// of memory but not those of disks. At the end of the pool a machine paused for a backup could not go on.
+fn room(pool: &Value, disks: usize, freezes: u64) -> Result<u64> {
+    let bytes = |of: &Value, key: &str| of[key].as_u64().with_context(|| format!("virtax does not say the {key} of its pool"));
+    let mut free = 0;
+    for volume in pool["volumes"].as_array().context("virtax names no volumes of its pool")? {
+        free += bytes(volume, "size")?.saturating_sub(bytes(volume, "used")?);
+    }
+    // What the machines themselves write meanwhile needs room as well.
+    let left = free.saturating_sub(bytes(pool, "reserve")?).saturating_sub(SPARE);
+    Ok(left / (SEGMENT * freezes * u64::try_from(disks.max(1))?))
+}
+
 /// The frozen layers of a disk from the bottom up, and how many segments of the pool each has.
 fn layers(said: &str) -> Result<Vec<(String, usize)>> {
     let rows = said.lines().skip_while(|line| !line.starts_with("LAYER")).skip(1).filter(|line| !line.trim().is_empty());
@@ -192,7 +212,7 @@ impl Virtax {
     /// # Errors
     ///
     /// When there is no machine to capture, or one of them cannot be captured.
-    pub fn capture_all(&self, pool: &Path) -> Result<Moment> {
+    pub fn capture_all(&self, pool: &Path, lately: bool) -> Result<Moment> {
         let all = vx(&["machine", "list", "--json"])?;
         let (mut machines, mut left_out) = (Vec::new(), Vec::new());
         for machine in listed(&all) {
@@ -211,9 +231,17 @@ impl Virtax {
             left_out.push((format!("the machine {name}"), why));
         }
         ensure!(!machines.is_empty(), "no machine runs here");
-        // Most of what the machines wrote is stored before they are paused: virtax then has little left to do.
-        for begun in together(&machines, |machine| self.begin(machine))? {
-            begun.wait(PATIENCE)?;
+        let disks = machines.iter().flat_map(|machine| machine["shape"]["devices"].as_array().into_iter().flatten());
+        let disks = disks.filter(|device| device["disk"].is_string()).count();
+        let more = room(&vx(&["cluster", "pool", "--json"])?, disks, if lately { 1 } else { 2 })?;
+        ensure!(more > 0, "virtax's pool is nearly full, so nothing was paused and nothing is backed up: each backup keeps at least \
+            64 MiB of it for every disk that was written to. Free some of it (README, \"What it costs\")");
+        // Most of what the machines wrote is stored before they are paused: virtax then has little left to do. Right after
+        // another backup there is little anyway.
+        if !lately {
+            for begun in together(&machines, |machine| self.begin(machine))? {
+                begun.wait(PATIENCE)?;
+            }
         }
         let running: Vec<_> = machines.iter().filter(|machine| machine["phase"] == "running").copied().collect();
         for _ in 0..TRIES {
@@ -231,7 +259,7 @@ impl Virtax {
             let wanted = begun.iter().zip(memories).map(|(one, memory)| self.wanted(one, memory, &pool));
             let wanted = wanted.collect::<Result<Vec<_>>>()?;
             let machines = begun.into_iter().map(|one| one.point).zip(wanted).collect();
-            return Ok(Moment { machines, left_out, pool, held_still });
+            return Ok(Moment { machines, left_out, pool, held_still, more: more - 1 });
         }
         bail!("somebody else kept capturing the machines at the same time; try again")
     }
@@ -305,6 +333,8 @@ pub struct Moment {
     pub pool: Pool,
     /// How long the machines were paused.
     pub held_still: Duration,
+    /// How many more backups like this fit in virtax's pool.
+    pub more: u64,
 }
 
 /// What the name of a point begins with that lifeboat removes again, before the number of its process.
@@ -428,6 +458,17 @@ impl Drop for Still {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_room_in_the_pool_is_counted_in_backups() {
+        let gib = 1u64 << 30;
+        let pool = |used: u64| serde_json::json!({"reserve": 15 * gib, "volumes": [{"size": 60 * gib, "used": used * gib}]});
+        assert_eq!(room(&pool(20), 4, 1).unwrap(), (25 * gib - SPARE) / (4 * SEGMENT));
+        assert_eq!(room(&pool(20), 4, 2).unwrap(), (25 * gib - SPARE) / (8 * SEGMENT));
+        assert_eq!(room(&pool(45), 4, 1).unwrap(), 0);
+        assert_eq!(room(&pool(60), 0, 1).unwrap(), 0);
+        assert!(room(&serde_json::json!({"volumes": []}), 1, 1).is_err());
+    }
 
     fn held(under: &[&str], own: &str) -> Value {
         serde_json::json!({"m": {"regions": [{"name": "r", "at": 0, "size": 4096, "under": under, "own": own}]}})

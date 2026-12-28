@@ -141,14 +141,20 @@ pub struct Whole {
     pub outside: Vec<(String, Result<String>)>,
 }
 
-/// A machine here that is this one: it has its name and all its addresses.
-fn twin(ours: &Value, here: &Value) -> Option<String> {
+/// A machine here that is this one: it has its name and all its addresses. One that does not run is no reason to say that
+/// all is well.
+fn twin(ours: &Value, here: &Value) -> Option<Came> {
     let addresses = |machine: &Value| {
         let devices = machine["shape"]["devices"].as_array().into_iter().flatten();
         devices.filter_map(|device| device["address"].as_str().map(str::to_owned)).collect::<Vec<_>>()
     };
     let same = |it: &&Value| it["name"] == ours["name"] && addresses(it) == addresses(ours);
-    text(listed(here).into_iter().find(same)?, "id").ok()
+    let found = listed(here).into_iter().find(same)?;
+    let (id, phase) = (text(found, "id").ok()?, text(found, "phase").ok()?);
+    Some(match phase.as_str() {
+        "running" | "paused" => Came::Here(id),
+        _ => Came::Not(anyhow::anyhow!("a machine of that name is here already and is {phase}: start it with `vx machine start {id}`, or remove it and run this again")),
+    })
 }
 
 /// Brings a whole server back. A machine that cannot come back does not keep the others from it, and one that is here
@@ -167,8 +173,8 @@ pub fn restore(store: &Store, server: &Server, wanted: &Wanted) -> Result<Whole>
     // The networks are made one after another: two machines in one network find the same.
     let looked: Vec<_> = backups.iter().map(|backup| {
         let mut machine = backup.described.machine.clone();
-        if let Some(id) = twin(&machine, &here) {
-            return Err(Came::Here(id));
+        if let Some(twin) = twin(&machine, &here) {
+            return Err(twin);
         }
         let ready = refuse(backup, &here).and_then(|()| networks(&mut machine, &backup.described.networks, &mut made));
         ready.map(|()| machine).map_err(Came::Not)
@@ -404,10 +410,15 @@ mod tests {
     #[test]
     fn a_machine_is_known_again_by_its_name_and_addresses() {
         let machine = |id: &str, name: &str, address: &str| {
-            json!({"id": id, "name": name, "shape": {"devices": [{"kind": "block"}, {"kind": "net", "address": address}]}})
+            json!({"id": id, "name": name, "phase": "running", "shape": {"devices": [{"kind": "block"}, {"kind": "net", "address": address}]}})
         };
-        let here = json!({"machines": [machine("m1", "db", "10.0.0.1"), machine("m2", "app", "10.0.0.2")]});
-        assert_eq!(twin(&machine("old", "app", "10.0.0.2"), &here).unwrap(), "m2");
+        let mut here = json!({"machines": [machine("m1", "db", "10.0.0.1"), machine("m2", "app", "10.0.0.2")]});
+        let found = |here: &Value| twin(&machine("old", "app", "10.0.0.2"), here).unwrap();
+        assert!(matches!(found(&here), Came::Here(id) if id == "m2"));
+        for machine in here["machines"].as_array_mut().unwrap() {
+            machine["phase"] = "stopped".into();
+        }
+        assert!(matches!(found(&here), Came::Not(why) if why.to_string().contains("is stopped")));
         assert!(twin(&machine("old", "app", "10.0.0.1"), &here).is_none());
         assert!(twin(&machine("old", "web", "10.0.0.2"), &here).is_none());
     }

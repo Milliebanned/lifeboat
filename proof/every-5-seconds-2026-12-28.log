@@ -1,0 +1,92 @@
+db is stored in 2.0 s: 20.2 MB read, 0.9 MB stored in 138 new pieces; 11 of 14 layers were there already
+app is stored in 0.1 s: 16.0 MB read, 0.4 MB stored in 42 new pieces; 7 of 9 layers were there already
+web is stored in 0.1 s: 13.2 MB read, 0.2 MB stored in 38 new pieces; 7 of 9 layers were there already
+001798478912-000-c3393c57
+the server is backed up in 2.5 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.14 s
+virtax's pool has room for about 149 more such backups
+db is stored in 2.6 s: 14.9 MB read, 0.3 MB stored in 99 new pieces; 14 of 16 layers were there already
+app is stored in 0.1 s: 15.3 MB read, 0.3 MB stored in 43 new pieces; 9 of 11 layers were there already
+web is stored in 0.1 s: 12.8 MB read, 0.1 MB stored in 28 new pieces; 9 of 10 layers were there already
+001798478917-000-ca1d895d
+the server is backed up in 3.2 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.24 s
+virtax's pool has room for about 146 more such backups
+db is stored in 2.2 s: 15.1 MB read, 0.3 MB stored in 96 new pieces; 16 of 18 layers were there already
+app is stored in 0.1 s: 15.2 MB read, 0.3 MB stored in 40 new pieces; 11 of 12 layers were there already
+web is stored in 0.0 s: 12.8 MB read, 0.1 MB stored in 24 new pieces; 10 of 11 layers were there already
+001798478922-000-ef6fd0b4
+the server is backed up in 2.7 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.21 s
+virtax's pool has room for about 140 more such backups
+db is stored in 2.7 s: 14.8 MB read, 0.3 MB stored in 100 new pieces; 18 of 20 layers were there already
+app is stored in 0.1 s: 15.2 MB read, 0.3 MB stored in 40 new pieces; 12 of 13 layers were there already
+web is stored in 0.1 s: 12.8 MB read, 0.1 MB stored in 25 new pieces; 11 of 12 layers were there already
+001798478927-000-cd09c6ef
+the server is backed up in 3.3 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.26 s
+virtax's pool has room for about 134 more such backups
+good  db: it went on
+good  app: it went on
+good  web: it went on
+001798478912-000-c3393c57 is proved: a copy of it ran, and is removed again, in 19.6 s
+db is stored in 2.1 s: 19.3 MB read, 0.7 MB stored in 128 new pieces; 20 of 22 layers were there already
+app is stored in 0.1 s: 15.3 MB read, 0.3 MB stored in 40 new pieces; 13 of 14 layers were there already
+web is stored in 0.1 s: 12.8 MB read, 0.1 MB stored in 26 new pieces; 12 of 13 layers were there already
+001798478932-000-564b49dd
+the server is backed up in 2.6 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.17 s
+virtax's pool has room for about 131 more such backups
+db is stored in 2.4 s: 537.2 MB read, 37.9 MB stored in 230 new pieces; 14 of 17 layers were there already
+app is stored in 0.3 s: 122.3 MB read, 5.1 MB stored in 80 new pieces; 6 of 8 layers were there already
+web is stored in 0.3 s: 116.6 MB read, 3.4 MB stored in 58 new pieces; 5 of 7 layers were there already
+001798478937-000-0c46011b
+the server is backed up in 3.4 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.12 s
+virtax's pool has room for about 147 more such backups
+db is stored in 2.5 s: 15.3 MB read, 0.4 MB stored in 106 new pieces; 17 of 19 layers were there already
+app is stored in 0.1 s: 15.2 MB read, 0.3 MB stored in 40 new pieces; 8 of 9 layers were there already
+web is stored in 0.1 s: 12.8 MB read, 0.1 MB stored in 26 new pieces; 7 of 8 layers were there already
+001798478943-000-92847707
+the server is backed up in 3.2 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.33 s
+virtax's pool has room for about 145 more such backups
+db is stored in 2.2 s: 14.8 MB read, 0.3 MB stored in 96 new pieces; 19 of 21 layers were there already
+app is stored in 0.1 s: 15.2 MB read, 0.3 MB stored in 40 new pieces; 9 of 10 layers were there already
+web is stored in 0.1 s: 12.8 MB read, 0.1 MB stored in 25 new pieces; 8 of 9 layers were there already
+001798478947-000-02cfb745
+the server is backed up in 2.7 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.17 s
+virtax's pool has room for about 139 more such backups
+db is stored in 2.1 s: 15.1 MB read, 0.3 MB stored in 99 new pieces; 21 of 23 layers were there already
+app is stored in 0.1 s: 15.2 MB read, 0.3 MB stored in 40 new pieces; 10 of 11 layers were there already
+web is stored in 0.1 s: 12.8 MB read, 0.1 MB stored in 27 new pieces; 9 of 10 layers were there already
+001798478952-000-b4f0090b
+the server is backed up in 2.7 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.27 s
+virtax's pool has room for about 133 more such backups
+good  db: it went on
+good  app: it went on
+good  web: it went on
+001798478932-000-564b49dd is proved: a copy of it ran, and is removed again, in 18.1 s
+db is stored in 2.2 s: 14.9 MB read, 0.3 MB stored in 101 new pieces; 23 of 25 layers were there already
+app is stored in 0.0 s: 15.3 MB read, 0.3 MB stored in 40 new pieces; 11 of 12 layers were there already
+web is stored in 0.0 s: 12.8 MB read, 0.1 MB stored in 26 new pieces; 10 of 11 layers were there already
+001798478957-000-212e2725
+the server is backed up in 2.6 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.14 s
+virtax's pool has room for about 137 more such backups
+db is stored in 2.0 s: 19.0 MB read, 0.8 MB stored in 127 new pieces; 25 of 27 layers were there already
+app is stored in 0.1 s: 15.2 MB read, 0.3 MB stored in 40 new pieces; 12 of 13 layers were there already
+web is stored in 0.1 s: 12.8 MB read, 0.1 MB stored in 26 new pieces; 11 of 12 layers were there already
+001798478962-000-733278d6
+the server is backed up in 2.4 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.14 s
+virtax's pool has room for about 141 more such backups
+db is stored in 2.8 s: 15.1 MB read, 0.3 MB stored in 104 new pieces; 27 of 29 layers were there already
+app is stored in 0.1 s: 15.3 MB read, 0.3 MB stored in 39 new pieces; 13 of 14 layers were there already
+web is stored in 0.1 s: 12.9 MB read, 0.1 MB stored in 27 new pieces; 12 of 13 layers were there already
+001798478967-000-29ceef76
+the server is backed up in 3.4 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.27 s
+virtax's pool has room for about 139 more such backups
+db is stored in 2.7 s: 537.3 MB read, 36.9 MB stored in 229 new pieces; 21 of 24 layers were there already
+app is stored in 0.2 s: 122.2 MB read, 5.0 MB stored in 80 new pieces; 6 of 8 layers were there already
+web is stored in 0.1 s: 116.6 MB read, 3.2 MB stored in 55 new pieces; 5 of 7 layers were there already
+001798478972-000-4444a54d
+the server is backed up in 3.5 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.19 s
+virtax's pool has room for about 138 more such backups
+db is stored in 2.3 s: 14.9 MB read, 0.3 MB stored in 100 new pieces; 24 of 26 layers were there already
+app is stored in 0.1 s: 15.2 MB read, 0.3 MB stored in 40 new pieces; 8 of 9 layers were there already
+web is stored in 0.0 s: 12.8 MB read, 0.1 MB stored in 27 new pieces; 7 of 8 layers were there already
+001798478978-000-bbb0c52d
+the server is backed up in 3.4 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.74 s
+virtax's pool has room for about 133 more such backups
