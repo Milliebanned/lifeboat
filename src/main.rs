@@ -1,0 +1,533 @@
+//! `lifeboat`: off-site backup for virtax.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context as _, Result, ensure};
+use clap::{Args, Parser, Subcommand};
+use lifeboat::backup::{Backup, check, take};
+use lifeboat::prove::{Proof, prove};
+use lifeboat::restore::{Restored, Wanted, hindered, restore};
+use lifeboat::server::{self, Came, Outside, Server};
+use lifeboat::pool::Pool;
+use lifeboat::store::{Kind, Store, make_key, write_whole};
+use lifeboat::virtax::Virtax;
+
+/// Off-site backup for virtax: lose the whole server, get every machine back on a new one, still running
+#[derive(Parser)]
+#[command(version)]
+struct Lifeboat {
+    #[command(subcommand)]
+    does: Does,
+}
+
+#[derive(Args)]
+struct At {
+    /// The folder backups are kept in
+    #[arg(long, env = "LIFEBOAT_STORE")]
+    store: PathBuf,
+    /// The key file. Without it nobody can read the backups, you included: keep a copy away from this server
+    #[arg(long, env = "LIFEBOAT_KEY")]
+    key: PathBuf,
+}
+
+#[derive(Args)]
+struct From {
+    /// virtax's storage pool
+    #[arg(long, default_value = "/var/lib/virtax/pool.img")]
+    pool: PathBuf,
+    /// The worker's record of the machines it runs
+    #[arg(long, default_value = "/var/lib/virtax/worker/held.json")]
+    held: PathBuf,
+    /// The control node's configuration
+    #[arg(long, default_value = "/etc/virtax/control.toml")]
+    control: PathBuf,
+}
+
+#[derive(Args)]
+struct By {
+    /// Where the backup is laid out while it is restored
+    #[arg(long, default_value = "/var/lib/lifeboat")]
+    work: PathBuf,
+    /// An image for the helper machine that writes the disks; give it once for each to try. None is downloaded when
+    /// there is a disk called lifeboat-helper
+    #[arg(long = "helper", default_values = [
+        "docker.io/library/busybox:1.37",
+        "public.ecr.aws/docker/library/busybox:1.37",
+        "mirror.gcr.io/library/busybox:1.37",
+    ])]
+    helpers: Vec<String>,
+}
+
+/// A length of time as people write it: 90s, 15m, 6h or 1d.
+fn length(said: &str) -> Result<Duration, String> {
+    let wrong = || format!("{said} is no length of time such as 90s, 15m, 6h or 1d");
+    let unit = said.chars().last().ok_or_else(wrong)?;
+    let seconds = match unit {
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86400,
+        _ => return Err(wrong()),
+    };
+    let count: u64 = said[..said.len() - 1].parse().map_err(|_| wrong())?;
+    let all = count.checked_mul(seconds).filter(|all| *all > 0).ok_or_else(wrong)?;
+    Ok(Duration::from_secs(all))
+}
+
+#[derive(Subcommand)]
+enum Does {
+    /// Make an empty store, and a key if there is none
+    Init(At),
+    /// Back up every running machine of this server at one moment, with its public ports and host names; or only one
+    Backup {
+        /// Only this machine: its name or id. It is not even paused
+        machine: Option<String>,
+        #[command(flatten)]
+        at: At,
+        #[command(flatten)]
+        from: From,
+        /// Keep the points in virtax too, in place of removing them once they are stored
+        #[arg(long)]
+        keep_point: bool,
+    },
+    /// Back up the whole server again and again, and start each backup to prove it, until this is ended
+    Run {
+        /// How often: 90s, 15m, 6h or 1d
+        #[arg(long, value_parser = length)]
+        every: Duration,
+        /// Only back up, and start nothing
+        #[arg(long)]
+        no_proof: bool,
+        /// A command for the shell when a backup fails or does not prove good. LIFEBOAT_TROUBLE says what happened
+        #[arg(long)]
+        on_trouble: Option<String>,
+        #[command(flatten)]
+        at: At,
+        #[command(flatten)]
+        from: From,
+        #[command(flatten)]
+        by: By,
+    },
+    /// Start a backup beside the real machines, cut off from them and from everything else, see whether it goes on, and
+    /// remove it again
+    Prove {
+        /// The backup, or a machine's name for its newest; the newest of the whole server when left out
+        backup: Option<String>,
+        #[command(flatten)]
+        at: At,
+        #[command(flatten)]
+        by: By,
+    },
+    /// List the backups
+    List(At),
+    /// Read all of a backup, or of every backup, and say whether anything is missing or was changed
+    Verify {
+        /// The backup; every one when left out
+        backup: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Make a whole server, or one machine, run again in the cluster vx speaks to. Run it on the server they are to run on
+    Restore {
+        /// The backup, or a machine's name for its newest; the newest of the whole server when left out
+        backup: Option<String>,
+        /// What to call the machine, if it is one; what it was called when left out
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        by: By,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Write a backup's memory, disks and state out as files
+    Extract {
+        /// The backup, or a machine's name for its newest
+        backup: String,
+        /// A folder that is not there yet
+        #[arg(long)]
+        to: PathBuf,
+        #[command(flatten)]
+        at: At,
+    },
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1e6)
+}
+
+/// Where this server remembers the newest backup it made, so that it is missed when it is gone.
+fn remembered(key: &Path) -> PathBuf {
+    let mut name = key.as_os_str().to_owned();
+    name.push(".last");
+    name.into()
+}
+
+/// The names of the backups in the store, of single machines and of the whole server. The ones this server made last must
+/// be among them.
+fn stored(store: &Store, key: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let (backups, servers) = (store.backups()?, store.servers()?);
+    let (backup, server) = last(store, key);
+    for (last, all) in [(backup, &backups), (server, &servers)] {
+        if let Some(name) = last {
+            ensure!(all.contains(&name), "the newest backup made here, {name}, is missing from the store");
+        }
+    }
+    Ok((backups, servers))
+}
+
+/// The newest backup of a machine, and of the whole server, that this server remembers.
+fn last(store: &Store, key: &Path) -> (Option<String>, Option<String>) {
+    let said = std::fs::read_to_string(remembered(key)).unwrap_or_default();
+    let mut words = said.split_whitespace().map(str::to_owned);
+    if words.next().as_deref() != Some(store.id()) {
+        return (None, None);
+    }
+    (words.next(), words.next())
+}
+
+fn remember(store: &Store, key: &Path, backup: &str, server: Option<String>) -> Result<()> {
+    write_whole(&remembered(key), format!("{} {backup} {}\n", store.id(), server.unwrap_or_default()).as_bytes())
+}
+
+/// The backup of this name, or the newest of the machine of this name.
+fn named(store: &Store, key: &Path, asked: &str) -> Result<Backup> {
+    for name in stored(store, key)?.0.into_iter().rev() {
+        let one = Backup::open(store, &name)?;
+        if name == asked || one.machine_name == asked {
+            return Ok(one);
+        }
+    }
+    anyhow::bail!("there is no backup {asked}")
+}
+
+/// Stores one captured machine, and answers the name of its backup.
+fn put(store: &Store, pool: &Pool, wanted: lifeboat::backup::Wanted, taken: u64, key: &Path) -> Result<String> {
+    let since = Instant::now();
+    let (backup, sent) = take(store, pool, wanted, taken)?;
+    remember(store, key, &backup.name, last(store, key).1)?;
+    if let Some(why) = hindered(&backup) {
+        eprintln!("warning: {} can be written out, and not be restored: {why}", backup.machine_name);
+    }
+    eprintln!(
+        "{} is stored in {:.1} s: {} read, {} stored in {} new pieces; {} of {} layers were there already",
+        backup.machine_name,
+        since.elapsed().as_secs_f64(),
+        megabytes(sent.read),
+        megabytes(sent.stored),
+        sent.pieces,
+        sent.had,
+        sent.layers,
+    );
+    Ok(backup.name)
+}
+
+fn back_up_all(store: &Store, virtax: &Virtax, pool: &Path, keep: bool, key: &Path) -> Result<()> {
+    let since = Instant::now();
+    let moment = virtax.capture_all(pool)?;
+    let taken = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
+    let (outside, others) = Outside::read()?;
+    let mut names = Vec::new();
+    for (point, wanted) in moment.machines {
+        server::sound(&wanted.machine_name)?;
+        names.push(put(store, &moment.pool, wanted, taken, key)?);
+        if keep {
+            eprintln!("kept the point {}", point.keep());
+        }
+    }
+    let left_out = [moment.left_out, others].concat();
+    let whole = Server::put(store, taken, &names, outside, left_out)?;
+    remember(store, key, &names[names.len() - 1], Some(whole.name.clone()))?;
+    println!("{}", whole.name);
+    eprintln!(
+        "the server is backed up in {:.1} s: {} machines, {} public ports, {} host names; the machines were paused for {:.2} s",
+        since.elapsed().as_secs_f64(),
+        whole.machines.len(),
+        whole.outside.ports.len(),
+        whole.outside.hosts.len(),
+        moment.held_still.as_secs_f64(),
+    );
+    for (what, why) in &whole.left_out {
+        eprintln!("not in this backup: {what} ({why})");
+    }
+    Ok(())
+}
+
+/// Opens the store, and stores the whole server in it.
+fn back_up_now(at: &At, from: &From, keep: bool) -> Result<()> {
+    let store = Store::open_alone(&at.store, &at.key)?;
+    stored(&store, &at.key)?;
+    let virtax = Virtax { held: from.held.clone(), control: from.control.clone() };
+    virtax.clear()?;
+    back_up_all(&store, &virtax, &from.pool, keep, &at.key)
+}
+
+/// Starts a backup, or the newest of the whole server, and says what became of it. An error when it is not good.
+fn prove_now(at: &At, by: &By, asked: Option<&str>) -> Result<()> {
+    let store = Store::open(&at.store, &at.key)?;
+    let (_, servers) = stored(&store, &at.key)?;
+    let whole = match asked {
+        None => Some(servers.last().context("there is no backup of the whole server; name a machine")?),
+        Some(asked) => servers.iter().find(|name| *name == asked),
+    };
+    let (kind, name, backups) = match whole {
+        Some(name) => (Kind::Server, name.clone(), Server::open(&store, name)?.backups(&store)?),
+        None => {
+            let one = named(&store, &at.key, asked.unwrap_or_default())?;
+            (Kind::Backup, one.name.clone(), vec![one])
+        }
+    };
+    let proof = prove(&store, kind, &name, &backups, &by.work, &by.helpers).with_context(|| format!("{name} was not proved"))?;
+    for one in &proof.machines {
+        match &one.trouble {
+            Some(why) => println!("NOT GOOD  {}: {why}", one.machine),
+            None if one.checked => println!("good  {}: it went on, and its own check succeeded", one.machine),
+            None => println!("good  {}: it went on", one.machine),
+        }
+    }
+    ensure!(proof.good(), "{name} did not prove good: {}", proof.troubles());
+    println!("{name} is proved: a copy of it ran, and is removed again, in {:.1} s", proof.seconds);
+    Ok(())
+}
+
+/// What is known of a backup, for a list.
+fn standing(store: &Store, kind: Kind, name: &str) -> String {
+    match Proof::read(store, kind, name) {
+        Ok(None) => "never started".to_owned(),
+        Ok(Some(proof)) if proof.good() => "proved".to_owned(),
+        Ok(Some(proof)) => format!("NOT GOOD: {}", proof.troubles()),
+        Err(error) => format!("its proof cannot be believed: {error:#}"),
+    }
+}
+
+/// Each round works in new threads, and the C library would keep freed memory for each: hundreds of megabytes after some
+/// rounds. It only reads how many heaps it may have when a program starts, so this starts itself again, as the same process.
+fn few_heaps() -> Result<()> {
+    const HEAPS: &str = "MALLOC_ARENA_MAX";
+    if std::env::var_os(HEAPS).is_some() {
+        return Ok(());
+    }
+    let itself = std::env::current_exe()?;
+    let error = std::os::unix::process::CommandExt::exec(
+        std::process::Command::new(itself).args(std::env::args_os().skip(1)).env(HEAPS, "2"),
+    );
+    Err(error).context("cannot start itself again")
+}
+
+fn keep_going(every: Duration, on_trouble: Option<&str>, mut round: impl FnMut() -> Result<()>) {
+    let mut next = Instant::now();
+    while !lifeboat::stopped() {
+        if let Err(error) = round() {
+            if lifeboat::stopped() {
+                break;
+            }
+            eprintln!("TROUBLE: {error:#}");
+            if let Some(command) = on_trouble {
+                let told = std::process::Command::new("sh").args(["-c", command]).env("LIFEBOAT_TROUBLE", format!("{error:#}")).status();
+                if !told.as_ref().is_ok_and(std::process::ExitStatus::success) {
+                    eprintln!("the command for trouble did not succeed either: {told:?}");
+                }
+            }
+        }
+        // Rounds that would have begun while this one ran are passed over.
+        while next <= Instant::now() {
+            next += every;
+        }
+        while !lifeboat::stopped() && Instant::now() < next {
+            std::thread::sleep(Duration::from_millis(200).min(next - Instant::now().min(next)));
+        }
+    }
+}
+
+fn say(restored: &Restored) {
+    let addresses: String = restored.addresses.iter().map(|address| format!(", at {address}")).collect();
+    let steps = restored.took.iter().map(|(what, took)| format!("{what} {:.1} s", took.as_secs_f64()));
+    println!("{}  {}{addresses}", restored.id, restored.name);
+    eprintln!("    {}", steps.collect::<Vec<_>>().join(", "));
+}
+
+fn restore_all(store: &Store, server: &Server, wanted: &Wanted) -> Result<()> {
+    let since = Instant::now();
+    let whole = server::restore(store, server, wanted)?;
+    let mut missing = 0;
+    for (name, came) in &whole.machines {
+        match came {
+            Came::Back(restored) => say(restored),
+            Came::Here(id) => println!("{id}  {name}, was here already and is left alone"),
+            Came::Not(why) => {
+                missing += 1;
+                println!("NOT RESTORED  {name}: {why:#}");
+            }
+        }
+    }
+    for (what, made) in &whole.outside {
+        match made {
+            Ok(how) => println!("{what}: {how}"),
+            Err(why) => {
+                missing += 1;
+                println!("NOT RESTORED  {what}: {why:#}");
+            }
+        }
+    }
+    for (what, why) in &server.left_out {
+        eprintln!("was not in the backup: {what} ({why})");
+    }
+    ensure!(missing == 0, "{missing} things did not come back; the rest runs. Run this again once the reasons are gone");
+    eprintln!("the whole server runs again after {:.1} s, from the moment of {}", since.elapsed().as_secs_f64(), server.name);
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let since = Instant::now();
+    lifeboat::end_in_order()?;
+    match Lifeboat::parse().does {
+        Does::Init(At { store, key }) => {
+            if !key.exists() {
+                make_key(&key)?;
+                println!("made the key {}: keep a copy away from this server", key.display());
+            }
+            Store::make(&store, &key)?;
+            println!("made the store {}", store.display());
+        }
+        Does::Backup { machine, at, from, keep_point } => {
+            let Some(machine) = machine else { return back_up_now(&at, &from, keep_point) };
+            let store = Store::open_alone(&at.store, &at.key)?;
+            stored(&store, &at.key)?;
+            let virtax = Virtax { held: from.held, control: from.control };
+            virtax.clear()?;
+            let (point, wanted, pool) = virtax.capture(&machine, &from.pool)?;
+            let taken = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
+            println!("{}", put(&store, &pool, wanted, taken, &at.key)?);
+            if keep_point {
+                eprintln!("kept the point {}", point.keep());
+            }
+        }
+        Does::Run { every, no_proof, on_trouble, at, from, by } => {
+            few_heaps()?;
+            // What cannot work at all is said at once, and not every so often.
+            stored(&Store::open(&at.store, &at.key)?, &at.key)?;
+            keep_going(every, on_trouble.as_deref(), || {
+                back_up_now(&at, &from, false)?;
+                if no_proof { Ok(()) } else { prove_now(&at, &by, None) }
+            });
+        }
+        Does::Prove { backup, at, by } => prove_now(&at, &by, backup.as_deref())?,
+        Does::List(at) => {
+            let store = Store::open(&at.store, &at.key)?;
+            let (backups, servers) = stored(&store, &at.key)?;
+            for name in servers {
+                let server = Server::open(&store, &name)?;
+                let names: Vec<_> = server.backups(&store)?.into_iter().map(|it| it.machine_name).collect();
+                println!("{name}  the whole server: {}  {}", names.join(", "), standing(&store, Kind::Server, &name));
+            }
+            for name in backups {
+                let backup = Backup::open(&store, &name)?;
+                let disks: u64 = backup.disks.iter().map(|disk| disk.size).sum();
+                let proved = match Proof::read(&store, Kind::Backup, &name) {
+                    Ok(None) => String::new(),
+                    _ => format!("  {}", standing(&store, Kind::Backup, &name)),
+                };
+                println!("{name}  {}  memory {}  disks {}{proved}", backup.machine_name, megabytes(backup.memory.size), megabytes(disks));
+            }
+        }
+        Does::Verify { backup, at } => {
+            let store = Store::open(&at.store, &at.key)?;
+            let (backups, mut servers) = stored(&store, &at.key)?;
+            // A whole server's name means all its machines.
+            let whole = backup.as_ref().is_none_or(|one| servers.contains(one));
+            servers.retain(|one| whole && backup.as_ref().is_none_or(|asked| asked == one));
+            let mut names = Vec::new();
+            for server in &servers {
+                names.extend(Server::open(&store, server)?.backups(&store)?.into_iter().map(|it| it.name));
+            }
+            match backup {
+                None => names = backups,
+                Some(one) if !whole => names = vec![one],
+                Some(_) => {}
+            }
+            let checked = check(&store, &names)?;
+            println!(
+                "sound: {} backups, {} parts, {} pieces, {} in {:.1} s",
+                checked.backups,
+                checked.parts,
+                checked.pieces,
+                megabytes(checked.bytes),
+                since.elapsed().as_secs_f64()
+            );
+        }
+        Does::Restore { backup, name, by: By { work, helpers }, at } => {
+            let store = Store::open(&at.store, &at.key)?;
+            let (_, servers) = stored(&store, &at.key)?;
+            let whole = match &backup {
+                None => Some(servers.last().context("there is no backup of the whole server; name a machine")?),
+                Some(asked) => servers.iter().find(|name| *name == asked),
+            };
+            let wanted = Wanted { name, work, helpers };
+            if let Some(whole) = whole {
+                let good = |name: &&String| Proof::read(&store, Kind::Server, name).is_ok_and(|it| it.is_some_and(|it| it.good()));
+                let proof = Proof::read(&store, Kind::Server, whole).ok().flatten();
+                if let Some(proof) = proof.filter(|proof| !proof.good()) {
+                    eprintln!("warning: this backup did not prove good: {}", proof.troubles());
+                    if let Some(better) = servers.iter().rev().find(good) {
+                        eprintln!("the newest one that did is {better}; to take it instead: lifeboat restore {better}");
+                    }
+                }
+                return restore_all(&store, &Server::open(&store, whole)?, &wanted);
+            }
+            let found = named(&store, &at.key, &backup.unwrap_or_default())?;
+            let restored = restore(&store, &found, &wanted).with_context(|| {
+                format!("{} was not restored (it ran {})", found.machine_name, found.described.ran_on)
+            })?;
+            say(&restored);
+            eprintln!(
+                "{} runs again after {:.1} s, from the moment of {}",
+                restored.name,
+                since.elapsed().as_secs_f64(),
+                found.name
+            );
+        }
+        Does::Extract { backup, to, at } => {
+            let store = Store::open(&at.store, &at.key)?;
+            let found = named(&store, &at.key, &backup)?;
+            let bytes = found.lay_out(&store, &to)?;
+            println!("{} written to {} in {:.1} s", megabytes(bytes), to.display(), since.elapsed().as_secs_f64());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_length_of_time_is_read_as_people_write_it() {
+        assert_eq!(length("90s").unwrap().as_secs(), 90);
+        assert_eq!(length("15m").unwrap().as_secs(), 900);
+        assert_eq!(length("6h").unwrap().as_secs(), 21600);
+        assert_eq!(length("1d").unwrap().as_secs(), 86400);
+        for wrong in ["", "5", "m", "0m", "-5m", "1.5h", "5 m", "5é", "99999999999999999999d", "999999999999999999d"] {
+            assert!(length(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_round_that_fails_is_told_and_does_not_end_the_schedule() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = dir.path().join("said");
+        let command = format!("echo \"$LIFEBOAT_TROUBLE\" >> {}", said.display());
+        let mut rounds = 0;
+        lifeboat::end_in_order().unwrap();
+        keep_going(Duration::from_millis(20), Some(&command), || {
+            rounds += 1;
+            if rounds == 5 {
+                signal_hook::low_level::raise(signal_hook::consts::SIGTERM)?;
+            }
+            ensure!(rounds % 2 == 0, "round {rounds}");
+            Ok(())
+        });
+        assert_eq!(rounds, 5, "it goes on after trouble, and ends when it is asked to");
+        // The last one was being ended, which is no trouble.
+        assert_eq!(std::fs::read_to_string(said).unwrap(), "round 1\nround 3\n");
+    }
+}

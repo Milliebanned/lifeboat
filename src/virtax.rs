@@ -1,0 +1,479 @@
+//! What virtax says about a machine: through `vx`, through `virtax-control layers`, and in the worker's own record.
+
+use std::path::{Path, PathBuf};
+use std::os::unix::process::CommandExt as _;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, Result, bail, ensure};
+use serde_json::Value;
+
+use crate::backup::{Described, Wanted};
+use crate::pool::Pool;
+
+/// How often a backup is begun anew when somebody else captured the machine at the same moment.
+const TRIES: usize = 3;
+/// How long virtax may take to store a point.
+const PATIENCE: Duration = Duration::from_secs(300);
+/// How long a point that is no longer wanted may take to be stored before it is left for the next backup to remove.
+const FINISHES: Duration = Duration::from_secs(10);
+/// The same while the machines are paused for it: rather no backup than a server that stands still.
+const STILL: Duration = Duration::from_secs(20);
+
+pub struct Virtax {
+    /// The worker's record of the machines it runs and the layers under their memory.
+    pub held: PathBuf,
+    /// The control node's configuration, which `virtax-control layers` asks for.
+    pub control: PathBuf,
+}
+
+/// A point that is removed again when this ends, however that comes.
+pub struct Point(String);
+
+impl Point {
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.0
+    }
+
+    /// Leaves the point in virtax, and answers its id.
+    #[must_use]
+    pub fn keep(mut self) -> String {
+        if let Err(error) = run("vx", &["point", "update", &self.0, "--name=lifeboat"]) {
+            eprintln!("{error:#}");
+        }
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl Drop for Point {
+    fn drop(&mut self) {
+        if self.0.is_empty() {
+            return;
+        }
+        // Without its point, virtax's worker goes on trying to store what it captured for half a minute, and the machine
+        // stands still as long, if it was paused. So the point is only removed once it is stored, or failed.
+        let most = FINISHES.as_secs().to_string();
+        let waited = Command::new("timeout").args([&most, "vx", "point", "wait", &self.0]).output();
+        if waited.is_ok_and(|done| done.status.code() == Some(124)) {
+            eprintln!("virtax has not stored the point {} yet: the next backup removes it", self.0);
+            return;
+        }
+        if let Err(error) = run("vx", &["point", "remove", &self.0]) {
+            eprintln!("the point {} stays behind; remove it with: vx point remove {0}\n  {error:#}", self.0);
+        }
+    }
+}
+
+pub(crate) fn run(program: &str, arguments: &[&str]) -> Result<String> {
+    let done = Command::new(program).args(arguments).output().with_context(|| format!("cannot run {program}"))?;
+    if !done.status.success() {
+        let said = [done.stderr, done.stdout].concat();
+        bail!("{program} {} failed: {}", arguments[..2.min(arguments.len())].join(" "), String::from_utf8_lossy(&said).trim());
+    }
+    Ok(String::from_utf8(done.stdout)?)
+}
+
+/// The same for what waits: virtax itself may wait for ever.
+pub(crate) fn within(most: Duration, arguments: &[&str]) -> Result<String> {
+    let seconds = most.as_secs().to_string();
+    run("timeout", &[&[&seconds, "vx"], arguments].concat())
+        .with_context(|| format!("vx {} did not end well within {seconds} s", arguments[..2.min(arguments.len())].join(" ")))
+}
+
+pub(crate) fn vx(arguments: &[&str]) -> Result<Value> {
+    serde_json::from_str(&run("vx", arguments)?).context("vx answered something that is no JSON")
+}
+
+pub(crate) fn text(value: &Value, key: &str) -> Result<String> {
+    Ok(value[key].as_str().with_context(|| format!("virtax does not say the {key}"))?.to_owned())
+}
+
+/// The machines or other things in a list `vx` gives, whatever it wraps them in.
+pub(crate) fn listed(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Array(all) => all.iter().collect(),
+        Value::Object(fields) => fields.values().filter_map(Value::as_array).flatten().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A machine's memory as its worker holds it.
+#[derive(Debug, PartialEq, Eq)]
+struct Chain {
+    size: u64,
+    under: Vec<String>,
+    own: String,
+}
+
+fn chain(record: &Value, machine: &str) -> Result<Chain> {
+    let regions = record[machine]["regions"].as_array().context("this worker does not run the machine")?;
+    let [region] = regions.as_slice() else {
+        bail!("the machine's memory lies in {} regions; lifeboat backs up machines with one", regions.len());
+    };
+    ensure!(region["at"].as_u64() == Some(0), "the machine's memory does not begin at 0");
+    ensure!(region["unsure"].as_bool() != Some(true), "virtax itself is not sure of the layers of this machine's memory");
+    let names = region["under"].as_array().context("the record names no layers")?;
+    let under = names.iter().map(|name| Ok(name.as_str().context("a strange layer")?.to_owned())).collect::<Result<_>>()?;
+    Ok(Chain { size: region["size"].as_u64().context("the record says no size")?, under, own: text(region, "own")? })
+}
+
+/// The layers of a point's memory: exactly those from before, and the one that was live until the capture. Virtax may
+/// merge layers under a newer name, so their order is only ever taken from its record, never from their names.
+fn captured(before: &Chain, after: &Chain) -> Option<Vec<String>> {
+    let (last, rest) = after.under.split_last()?;
+    (*last == before.own && rest == before.under && after.size == before.size).then(|| after.under.clone())
+}
+
+/// The frozen layers of a disk from the bottom up, and how many segments of the pool each has.
+fn layers(said: &str) -> Result<Vec<(String, usize)>> {
+    let rows = said.lines().skip_while(|line| !line.starts_with("LAYER")).skip(1).filter(|line| !line.trim().is_empty());
+    let mut found = Vec::new();
+    for row in rows {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let [name, is, whole, segments] = fields[..] else { bail!("virtax-control says something new: {row}") };
+        ensure!(is == "frozen" && whole == "yes", "layer {name} of a point's disk is {is}, whole: {whole}");
+        found.push((name.to_owned(), segments.parse()?));
+    }
+    ensure!(!found.is_empty(), "virtax-control names no layers of the disk");
+    Ok(found)
+}
+
+/// Everything the machine is made of, as long as it is still what the point froze.
+fn describe(id: &str, point: &Value) -> Result<Described> {
+    let machine = vx(&["machine", "get", id, "--json"])?;
+    ensure!(machine["shape"] == point["shape"], "the machine was changed while it was captured; try again");
+    let devices = machine["shape"]["devices"].as_array().context("virtax names no devices")?;
+    let (mut disks, mut networks) = (Vec::new(), Vec::<Value>::new());
+    for device in devices {
+        if device["kind"] == "block" {
+            disks.push(vx(&["disk", "get", &text(device, "disk")?, "--json"])?);
+        } else if networks.iter().all(|network| network["id"] != device["network"]) {
+            networks.push(vx(&["network", "get", &text(device, "network")?, "--json"])?);
+        }
+    }
+    let processors = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let model = processors.lines().find_map(|line| line.strip_prefix("model name")?.split_once(": ")).unwrap_or_default();
+    let ran_on = format!("{} on {}", run("vx", &["version"])?.trim(), model.1);
+    Ok(Described { machine, disks, networks, ran_on })
+}
+
+impl Virtax {
+    fn chain(&self, machine: &str) -> Result<Chain> {
+        let record = std::fs::read(&self.held).with_context(|| format!("cannot read {}", self.held.display()))?;
+        chain(&serde_json::from_slice(&record)?, machine)
+    }
+
+    /// Captures a running machine, and says what its point is made of. The machine runs on.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be captured, or virtax does not say for sure what belongs to it.
+    pub fn capture(&self, asked: &str, pool: &Path) -> Result<(Point, Wanted, Pool)> {
+        let all = vx(&["machine", "list", "--json"])?;
+        let found: Vec<_> = listed(&all).into_iter().filter(|it| it["id"] == asked || it["name"] == asked).collect();
+        let [machine] = found[..] else { bail!("{} machines are called {asked}", found.len()) };
+        for _ in 0..TRIES {
+            let begun = self.begin(machine)?;
+            begun.wait(PATIENCE)?;
+            if let Some(memory) = self.taken(&begun)? {
+                // Opened after the capture, so that it sees the layers this froze.
+                let pool = Pool::open(pool)?;
+                let wanted = self.wanted(&begun, memory, &pool)?;
+                return Ok((begun.point, wanted, pool));
+            }
+        }
+        bail!("somebody else kept capturing the machine at the same time; try again")
+    }
+
+    /// Captures all machines of this server at one moment: they are paused together, captured, and go on together. So
+    /// what one machine has sent to another is in the memory of both, and their connections are whole.
+    ///
+    /// # Errors
+    ///
+    /// When there is no machine to capture, or one of them cannot be captured.
+    pub fn capture_all(&self, pool: &Path) -> Result<Moment> {
+        let all = vx(&["machine", "list", "--json"])?;
+        let (mut machines, mut left_out) = (Vec::new(), Vec::new());
+        for machine in listed(&all) {
+            let (name, phase) = (text(machine, "name").unwrap_or_default(), text(machine, "phase")?);
+            if crate::prove::passing(&name) {
+                continue;
+            }
+            let why = match self.chain(&text(machine, "id")?) {
+                _ if phase != "running" && phase != "paused" => format!("it is {phase}, and only running machines are backed up"),
+                Err(error) => format!("{error:#}"),
+                Ok(_) => {
+                    machines.push(machine);
+                    continue;
+                }
+            };
+            left_out.push((format!("the machine {name}"), why));
+        }
+        ensure!(!machines.is_empty(), "no machine runs here");
+        // Most of what the machines wrote is stored before they are paused: virtax then has little left to do.
+        for begun in together(&machines, |machine| self.begin(machine))? {
+            begun.wait(PATIENCE)?;
+        }
+        let running: Vec<_> = machines.iter().filter(|machine| machine["phase"] == "running").copied().collect();
+        for _ in 0..TRIES {
+            let since = Instant::now();
+            let still = Still::begin(&running)?;
+            let begun = together(&machines, |machine| self.begin(machine))?;
+            for one in &begun {
+                one.wait(STILL)?;
+            }
+            still.end()?;
+            let held_still = since.elapsed();
+            let memories: Option<Vec<_>> = begun.iter().map(|one| self.taken(one)).collect::<Result<_>>()?;
+            let Some(memories) = memories else { continue };
+            let pool = Pool::open(pool)?;
+            let wanted = begun.iter().zip(memories).map(|(one, memory)| self.wanted(one, memory, &pool));
+            let wanted = wanted.collect::<Result<Vec<_>>>()?;
+            let machines = begun.into_iter().map(|one| one.point).zip(wanted).collect();
+            return Ok(Moment { machines, left_out, pool, held_still });
+        }
+        bail!("somebody else kept capturing the machines at the same time; try again")
+    }
+
+    /// Lets machines go on that a killed lifeboat left paused, and removes its points.
+    ///
+    /// # Errors
+    ///
+    /// When virtax does not list its points.
+    pub fn clear(&self) -> Result<()> {
+        let_go_on(Path::new(NOTES))?;
+        // A restore that was killed may stand between virtax and its monitors; one that is at work belongs there.
+        if let Ok(_alone) = crate::restore::alone() {
+            crate::handover::put_back(Path::new(crate::handover::MONITORS))?;
+        }
+        for point in listed(&vx(&["point", "list", "--json"])?) {
+            let (name, of) = (text(point, "name").unwrap_or_default(), text(point, "of").unwrap_or_default());
+            let alive = |process: u32| Path::new(&format!("/proc/{process}")).exists();
+            if left_behind(&name, alive) && self.chain(&of).is_ok() {
+                drop(Point(text(point, "id")?));
+            }
+        }
+        Ok(())
+    }
+
+    fn begin(&self, machine: &Value) -> Result<Begun> {
+        let (id, name) = (text(machine, "id")?, text(machine, "name").unwrap_or_default());
+        let before = self.chain(&id)?;
+        let name_now = format!("{PASSING}{}", std::process::id());
+        let point = Point(text(&vx(&["machine", "capture", &id, "--name", &name_now, "--json"])?, "id")?);
+        Ok(Begun { id, name, before, point })
+    }
+
+    /// The layers of the machine's memory at the capture; none when somebody else captured it meanwhile.
+    fn taken(&self, begun: &Begun) -> Result<Option<Vec<String>>> {
+        Ok(captured(&begun.before, &self.chain(&begun.id)?))
+    }
+
+    fn wanted(&self, begun: &Begun, memory: Vec<String>, pool: &Pool) -> Result<Wanted> {
+        let said = vx(&["point", "get", begun.point.id(), "--json"])?;
+        ensure!(said["ready"].as_bool() == Some(true), "the point is not ready");
+        let mut disks = Vec::new();
+        for disk in said["disks"].as_array().context("the point names no disks")? {
+            let (volume, block) = (text(disk, "disk")?, text(disk, "name")?);
+            let size = vx(&["disk", "get", &volume, "--json"])?["size"].as_u64().context("no size of a disk is said")?;
+            let control = self.control.to_str().context("a strange path")?;
+            let layers = layers(&run("virtax-control", &["--config", control, "layers", &volume])?)?;
+            for (layer, granted) in &layers {
+                let here = pool.segments(layer);
+                ensure!(here == *granted, "virtax gave layer {layer} {granted} segments, and the pool has {here}");
+            }
+            disks.push((block, size, layers.into_iter().map(|(layer, _)| layer).collect()));
+        }
+        Ok(Wanted {
+            described: describe(&begun.id, &said)?,
+            machine: begun.id.clone(),
+            machine_name: begun.name.clone(),
+            point_id: begun.point.id().to_owned(),
+            point: said,
+            memory: (begun.before.size, memory),
+            disks,
+        })
+    }
+}
+
+/// All machines of a server, captured at one moment.
+pub struct Moment {
+    pub machines: Vec<(Point, Wanted)>,
+    /// What is not in it, and why.
+    pub left_out: Vec<(String, String)>,
+    pub pool: Pool,
+    /// How long the machines were paused.
+    pub held_still: Duration,
+}
+
+/// What the name of a point begins with that lifeboat removes again, before the number of its process.
+const PASSING: &str = "lifeboat-passing-";
+
+fn left_behind(name: &str, alive: impl Fn(u32) -> bool) -> bool {
+    name.strip_prefix(PASSING).and_then(|process| process.parse().ok()).is_some_and(|process| !alive(process))
+}
+
+/// A capture that was asked for.
+struct Begun {
+    id: String,
+    name: String,
+    before: Chain,
+    point: Point,
+}
+
+impl Begun {
+    fn wait(&self, most: Duration) -> Result<()> {
+        // virtax itself tries for ever when it cannot store a point.
+        within(most, &["point", "wait", self.point.id()])
+            .with_context(|| format!("virtax did not finish the point {} of {}", self.point.id(), self.name))?;
+        crate::go_on()
+    }
+}
+
+/// Does the same with each of them at the same time.
+fn together<T: Send>(all: &[&Value], does: impl Fn(&Value) -> Result<T> + Sync) -> Result<Vec<T>> {
+    std::thread::scope(|scope| {
+        let begun: Vec<_> = all.iter().map(|one| scope.spawn(|| does(one))).collect();
+        let done: Vec<Result<T>> =
+            begun.into_iter().map(|one| one.join().unwrap_or_else(|_| bail!("a thread broke"))).collect();
+        done.into_iter().collect()
+    })
+}
+
+/// Machines that are paused until this ends.
+///
+/// Another process lets them go on: it waits until this one closes the pipe between them, which the system does too when
+/// this one is killed. It does not heed a request to end: a service manager sends that to all processes of a service. So no machine stays paused, whatever becomes of lifeboat.
+struct Still(Child);
+
+const LET_GO: &str = r#"trap "" HUP INT TERM; note=$1; shift; cat > /dev/null; end=$(($(date +%s) + 60)); for id; do (
+    seen=0
+    while [ $(date +%s) -lt $end ]; do
+        timeout -s KILL 10 vx machine resume --wait "$id" > /dev/null 2>&1 && exit 0
+        # It runs already. But when lifeboat was killed, its request to pause may still be on the way.
+        if vx machine get "$id" --json 2> /dev/null | grep -q '"phase": "running"'; then seen=$((seen + 1)); else seen=0; fi
+        [ $seen -ge 8 ] && exit 0
+        sleep 0.25
+    done
+    echo "$id may still be paused; let it go on with: vx machine resume $id" >&2
+    exit 1
+) & all="$all $!"; done; bad=0; for one in $all; do wait "$one" || bad=1; done
+[ $bad = 0 ] && rm -f "$note"; exit $bad"#;
+
+/// Where it is noted which machines are paused for a backup, in a file with the number of lifeboat's process.
+pub(crate) const NOTES: &str = "/run/lifeboat";
+const NOTE: &str = "paused-";
+
+/// Lets the machines go on that a dead lifeboat had paused, if the process that was to do so died with it.
+fn let_go_on(notes: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(notes).into_iter().flatten() {
+        let path = entry?.path();
+        let process = path.file_name().and_then(|name| name.to_str()?.strip_prefix(NOTE)?.parse::<u32>().ok());
+        if process.is_none_or(|process| Path::new(&format!("/proc/{process}")).exists()) {
+            continue;
+        }
+        for id in std::fs::read_to_string(&path)?.split_whitespace() {
+            // One that is gone, or runs, needs nothing.
+            let paused = vx(&["machine", "get", id, "--json"]).is_ok_and(|machine| machine["phase"] == "paused");
+            if paused {
+                eprintln!("{id} was still paused for a backup that was killed, and goes on now");
+                within(STILL, &["machine", "resume", "--wait", id])?;
+            }
+        }
+        std::fs::remove_file(&path)?;
+    }
+    Ok(())
+}
+
+impl Still {
+    fn begin(machines: &[&Value]) -> Result<Self> {
+        let ids = machines.iter().map(|machine| text(machine, "id")).collect::<Result<Vec<_>>>()?;
+        std::fs::create_dir_all(NOTES)?;
+        let note = format!("{NOTES}/{NOTE}{}", std::process::id());
+        crate::store::write_whole(Path::new(&note), ids.join("\n").as_bytes())?;
+        let still = Self(
+            Command::new("sh")
+                .args(["-c", LET_GO, "sh", &note])
+                .args(ids)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                // Ctrl-C ends the processes of this one's group.
+                .process_group(0)
+                .spawn()
+                .context("cannot run sh")?,
+        );
+        together(machines, |machine| within(STILL, &["machine", "pause", "--wait", &text(machine, "id")?]))?;
+        Ok(still)
+    }
+
+    fn end(mut self) -> Result<()> {
+        ensure!(self.let_go()?, "a machine that was paused for the backup may still be paused");
+        Ok(())
+    }
+
+    fn let_go(&mut self) -> Result<bool> {
+        drop(self.0.stdin.take());
+        Ok(self.0.wait()?.success())
+    }
+}
+
+impl Drop for Still {
+    fn drop(&mut self) {
+        // It says itself which machine it could not let go on.
+        let _ = self.let_go();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(under: &[&str], own: &str) -> Value {
+        serde_json::json!({"m": {"regions": [{"name": "r", "at": 0, "size": 4096, "under": under, "own": own}]}})
+    }
+
+    #[test]
+    fn only_points_of_a_dead_lifeboat_are_removed() {
+        let alive = |process| process == 7;
+        assert!(left_behind("lifeboat-passing-8", alive));
+        assert!(!left_behind("lifeboat-passing-7", alive), "it is at work");
+        for name in ["", "lifeboat", "lifeboat-passing-", "lifeboat-passing-x", "before-upgrade", "my lifeboat-passing-8"] {
+            assert!(!left_behind(name, alive), "{name} is somebody's own");
+        }
+    }
+
+    #[test]
+    fn only_our_own_capture_is_taken() {
+        let of = |under: &[&str], own: &str| chain(&held(under, own), "m").unwrap();
+        let before = of(&["a", "b"], "c");
+        assert_eq!(captured(&before, &of(&["a", "b", "c"], "d")).unwrap(), ["a", "b", "c"]);
+        assert!(captured(&before, &before).is_none(), "nothing was captured");
+        assert!(captured(&before, &of(&["a", "b", "c", "d"], "e")).is_none(), "somebody else captured it too");
+        assert!(captured(&before, &of(&["ab", "c"], "d")).is_none(), "layers were merged meanwhile");
+    }
+
+    #[test]
+    fn an_order_virtax_gives_is_kept_though_the_names_say_otherwise() {
+        // A merged layer has the newest name and lies at the bottom.
+        let of = |under: &[&str], own: &str| chain(&held(under, own), "m").unwrap();
+        assert_eq!(captured(&of(&["m.9"], "m.5"), &of(&["m.9", "m.5"], "m.a")).unwrap(), ["m.9", "m.5"]);
+    }
+
+    #[test]
+    fn a_record_that_is_not_sure_is_refused() {
+        let mut record = held(&["a"], "b");
+        record["m"]["regions"][0]["unsure"] = true.into();
+        assert!(chain(&record, "m").is_err());
+        assert!(chain(&held(&["a"], "b"), "another").is_err());
+    }
+
+    #[test]
+    fn a_disk_with_a_layer_that_is_not_whole_is_refused() {
+        let said = |rows: &str| layers(&format!("DISK\td\nOPEN\t-\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n{rows}"));
+        assert_eq!(said("a\tfrozen\tyes\t2\nb\tfrozen\tyes\t1\n").unwrap(), [("a".into(), 2), ("b".into(), 1)]);
+        assert!(said("a\tfrozen\tno\t2\n").is_err());
+        assert!(said("a\tlive\t-\t1\n").is_err());
+        assert!(said("").is_err());
+    }
+}

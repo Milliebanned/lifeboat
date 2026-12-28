@@ -1,0 +1,21 @@
+# Backs up every machine of this server every 15 minutes, and starts each backup to prove it.
+# Copy it to /etc/systemd/system/, put the four variables into /etc/lifeboat.env (readable by root alone), then:
+#   systemctl enable --now lifeboat
+[Unit]
+Description=Off-site backup of this server's virtax machines
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# LIFEBOAT_STORE=, LIFEBOAT_KEY=, VIRTAX_API= and VIRTAX_API_KEY=
+EnvironmentFile=/etc/lifeboat.env
+# --on-trouble 'COMMAND' is run when a backup fails or does not prove good.
+ExecStart=/usr/local/bin/lifeboat run --every 15m
+Restart=on-failure
+RestartSec=30
+# Time to remove what a proof has made. Leave KillMode as it is: with others, systemd may kill the process that lets
+# paused machines go on.
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target
