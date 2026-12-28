@@ -1,0 +1,39 @@
+21:00:52 the old server
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_d9e352dced8f3b7c484d  db    oci   running  1     512 MiB  worker-0
+mch_1345214893358f0b040a  app   oci   running  1     256 MiB  worker-0
+mch_cec04cb8338c5d5a550d  web   oci   running  1     256 MiB  worker-0
+in the app's memory: secret=035e54b25a8167fe43ba6e57 boot=b4b1bf6f-bd83-451a-a9e5-810ae156c3fc
+21:00:56 the new server
+No machines.
+21:01:00 orders just before the last backup: 305790|305790|1
+21:01:00 the last backup
+the server is backed up in 7.2 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.12 s
+21:01:10 orders just after it: 305995|305995|1
+21:01:16 the new server reads all of it back
+sound: 1 backups, 15 parts, 368 pieces, 202.1 MB in 6.2 s
+sound: 1 backups, 16 parts, 733 pieces, 476.7 MB in 15.4 s
+sound: 1 backups, 45 parts, 2484 pieces, 1814.0 MB in 32.4 s
+21:01:50 every check passed: the old server may be deleted now
+21:02:04 deleting the server lifeboat-fra-a for good
+destroyed lifeboat-fra-a
+21:02:05 servers left:
+NAME            STATUS   SIZE   SOURCE      SHARING  TTL     URL                   
+lifeboat-fra-b  running  8x32G  standalone  private  1d 23h  lifeboat-fra-b.boxd.sh
+21:02:07 bringing everything back on lifeboat-fra-b
+mch_f5ebcf100db4d729b9ca  db, at 10.150.9.10
+    read and check the backup 22.5 s, write the disks 9.9 s, lay the memory and start 0.7 s
+mch_ba670a67d4aaf71e4d60  app, at 10.150.9.11
+    read and check the backup 8.7 s, write the disks 5.8 s, lay the memory and start 0.4 s
+mch_3e7abf1e510f1e12f331  web, at 10.150.9.12
+    read and check the backup 4.0 s, write the disks 4.7 s, lay the memory and start 0.4 s
+tcp port 30080 to web:80: 10.54.254.135:30080
+shop.example.com to web:80: point its DNS record to 10.54.254.135
+the whole server runs again after 37.7 s, from the moment of 001798491662-000-16727a7f
+21:02:46 back after 39 s
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_f5ebcf100db4d729b9ca  db    oci   running  1     512 MiB  worker-0
+mch_ba670a67d4aaf71e4d60  app   oci   running  1     256 MiB  worker-0
+mch_3e7abf1e510f1e12f331  web   oci   running  1     256 MiB  worker-0
+all good: false; same memory: true; orders: 305903, newest 305903, from before the backup still there: true, new ones coming: true; gaps: 0; connection errors: 0; open purchase seen by others: 1; website answers: true
+21:02:50 in all 46 s after the deletion was ordered, checks included

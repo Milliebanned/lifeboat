@@ -11,7 +11,8 @@ Every number links to the raw results, and the tests can be run again by anyone 
 | Claim | Evidence |
 |---|---|
 | **A whole server is lost and comes back, still running** | **1,020 of 1,020 times** on 17 of GitHub's public servers, on six models of processor ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52307514318), [one line for each round](proof/github-same-server-2026-12-28.jsonl)). Same memory, same processes. Median 14.4 s, slowest 26.5 s |
-| **Nothing sold is lost** | In those 1,020 rounds the shop's database held 4,118,889 orders in all when counted after each restore: 0 missing. An unfinished purchase was still open and could be finished, all 1,020 times |
+| **A real server was deleted for good, and its machines went on elsewhere** | On 28 December 2026 a server in Frankfurt was destroyed at its provider. 42 s later its three machines ran on another one, from Cloudflare R2: same memory, 305,903 orders with none missing, the app's connection to the database unbroken ([log](proof/real-server-deleted-2026-12-28.log), [script](proof/lose-a-server.sh)) |
+| **Nothing that was in the backup is lost** | In those 1,020 rounds the shop's database held 4,118,889 orders in all when counted after each restore: 0 missing. An unfinished purchase was still open and could be finished, all 1,020 times |
 | **Connections between machines survive** | The app's one connection to the database, never opened again by the app, had 0 errors in 1,020 rounds |
 | **It works on another server, not only the same one** | 48 restores on newly made servers with their own virtax and keys: 18 went on with their memory. **30 could not, because the processor differed**: each was refused with the reason, and then started from its disks when told to, with every order that was in the backup ([results](proof/github-new-server-2026-12-28.jsonl)) |
 | **Large machines too** | 10 GB of memory with 6 GB of random data in it, and 6 GB more on disk: every byte the same, paused for 0.23 s ([results](proof/github-big-machines-2026-12-28.jsonl)) |
@@ -161,6 +162,18 @@ Lifeboat looks before each backup. When fewer than 500 more fit it says how many
 | To another server: Intel to AMD, AMD to Intel, or an older model | 30 of 30 refused, with the missing features named, in 11.4 to 20.2 s. With `--or-fresh` all 30 started from their disks in 31.9 to 42.2 s |
 | A machine of 10 GB, 12 GB of it random | Backup 233.5 s, paused 0.23 s, restore 243.4 s, every byte the same |
 | A machine of 4 GB, 4 GB of random data | Backup 43.3 s, paused 0.12 s, restore 57.3 s, every byte the same |
+
+**A real server, deleted.** The same day, with two servers at [boxd](https://boxd.sh) and the backups in Cloudflare R2. Lifeboat 0.2.0 was installed with the one line above ([log](proof/real-server-deleted-2026-12-28.log), [script](proof/lose-a-server.sh)).
+
+| When (UTC) | What |
+|---|---|
+| 21:01:00 | The last backup: 7.2 s, machines paused for 0.12 s. 305,790 orders just before it |
+| 21:01:16 | The new server reads all of it back from the bucket: sound |
+| 21:02:04 | **The old server is destroyed** at its provider |
+| 21:02:07 | `lifeboat restore` on the new server |
+| 21:02:46 | All three machines run: same memory, 305,903 orders and more coming, none missing, 0 connection errors, the website answers |
+
+What this does not show: the new server was ready and waiting, with virtax on it and the same model of processor. The orders of the 54 s between the last backup and the deletion are gone, as they would be: what is lost is the time since the last backup. The log's `all good: false` comes from the script expecting this shop's unfinished purchase to be still open. It had been finished in an earlier test, and its row was there before and after.
 
 **In a bucket.** Measured the same day in Frankfurt with an S3 storage on the same server.
 
