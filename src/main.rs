@@ -319,6 +319,20 @@ fn prove_now(at: &At, by: &By, asked: Option<&str>) -> Result<()> {
 }
 
 /// What is known of a backup, for a list.
+/// When a backup was taken, and how long ago: all that happened since is not in it.
+fn when(taken: u64) -> String {
+    let stamp = lifeboat::bucket::stamp(taken);
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |now| now.as_secs());
+    let ago = match now.saturating_sub(taken) {
+        s @ 0..120 => format!("{s} s"),
+        s @ 120..7200 => format!("{} min", s / 60),
+        s @ 7200..172_800 => format!("{} h", s / 3600),
+        s => format!("{} days", s / 86400),
+    };
+    let (day, time) = stamp.split_at(8);
+    format!("{}-{}-{} {}:{}:{} UTC, {ago} ago", &day[..4], &day[4..6], &day[6..], &time[1..3], &time[3..5], &time[5..7])
+}
+
 fn standing(store: &Store, kind: Kind, name: &str) -> String {
     match Proof::read(store, kind, name) {
         Ok(None) => "never started".to_owned(),
@@ -484,7 +498,7 @@ fn main() -> Result<()> {
             for name in servers {
                 let server = Server::open(&store, &name)?;
                 let names: Vec<_> = server.backups(&store)?.into_iter().map(|it| it.machine_name).collect();
-                println!("{name}  the whole server: {}  {}", names.join(", "), standing(&store, Kind::Server, &name));
+                println!("{name}  the whole server: {}  {}  taken {}", names.join(", "), standing(&store, Kind::Server, &name), when(server.taken));
             }
             for name in backups {
                 let backup = Backup::open(&store, &name)?;
@@ -493,7 +507,13 @@ fn main() -> Result<()> {
                     Ok(None) => String::new(),
                     _ => format!("  {}", standing(&store, Kind::Backup, &name)),
                 };
-                println!("{name}  {}  memory {}  disks {}{proved}", backup.machine_name, megabytes(backup.memory.size), megabytes(disks));
+                println!(
+                    "{name}  {}  memory {}  disks {}{proved}  taken {}",
+                    backup.machine_name,
+                    megabytes(backup.memory.size),
+                    megabytes(disks),
+                    when(backup.taken)
+                );
             }
         }
         Does::Verify { backup, at } => {
@@ -566,6 +586,13 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_is_said_when_a_backup_was_taken() {
+        assert!(when(1_798_497_430).starts_with("2026-12-28 22:37:10 UTC, "));
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+        assert!(when(now - 600).ends_with(" UTC, 10 min ago"));
+    }
 
     #[test]
     fn a_length_of_time_is_read_as_people_write_it() {

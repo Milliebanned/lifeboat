@@ -1,6 +1,6 @@
 # Lifeboat
 
-> Off-site backup for virtax: lose the whole server, get every machine back on a new one, still running. For people who host machines on virtax, and for AI agents that look after them.
+> Your server died. Your AI agent brought it back. Off-site backup and recovery for virtax: every machine comes back on a new server, still running. For AI agents that look after servers, and for the people who own them.
 
 Source: https://github.com/Milliebanned/lifeboat
 
@@ -8,7 +8,7 @@ Pages: [What Lifeboat is](https://milliebanned.github.io/lifeboat/docs/index.htm
 
 ## What Lifeboat is
 
-It keeps a copy of a whole virtax server somewhere else, and brings the server back from it, still running.
+It keeps a copy of a whole virtax server somewhere else. When the server dies, your AI agent or you bring it back on a new one, still running.
 
 virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat takes every running machine off the server, encrypted, to a folder or an S3 bucket of yours.
 
@@ -18,7 +18,7 @@ When you bring them back, they do not start from zero. Each machine gets its mem
 
 - You host machines for customers on a virtax server. This is who it was made for.
 - Your team runs its own services on virtax, and you want a history you can go back to.
-- You are an AI agent looking after such a server. Start at For AI agents.
+- You let an AI agent look after your server, or you are that agent. Start at For AI agents.
 
 ### What you need
 
@@ -164,6 +164,8 @@ Your server is gone. This is what you do.
 - Lifeboat on it: the same install line
 - Your key file, and `/etc/lifeboat.env` with the same store
 
+Would you rather let an AI agent do it? Connect it to the new server and tell it that the old one died.
+
 ### Bring everything back
 
 ```
@@ -206,7 +208,7 @@ lifeboat extract shop --to ./shop
 
 ## For AI agents
 
-Connect Claude, or any agent that speaks MCP, and ask about your backups in plain words.
+Your server dies. You tell your agent. It brings everything back. Here is how to set that up for Claude, or any agent that speaks MCP.
 
 Lifeboat has an MCP server built in. The agent talks to it over your own SSH connection, so nothing new listens on your server. What the tools answer (names of machines and backups, sizes, times) goes to whoever runs your agent’s model, like anything else you show it.
 
@@ -231,7 +233,21 @@ For other agents, the same as a configuration file:
 }
 ```
 
-### Then ask
+### When the server is lost
+
+Get a new server with virtax, put Lifeboat, your key file and the same `/etc/lifeboat.env` on it (what you need), and connect your agent to it. This time, allow it to restore:
+
+```
+claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'
+```
+
+Then say it in your own words:
+
+My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost.
+
+We tested exactly that 5 times in a row, with the smallest Claude model. Each time the whole server ran again, 52 to 62 seconds after the agent was told. Read what it did.
+
+### Before that day, ask
 - “Is my server safely backed up right now?”
 - “Back it up before I upgrade the database, and prove the backup.”
 - “Check that nothing in last night’s backup was changed.”
@@ -257,10 +273,11 @@ restrict,command="set -a; . /etc/lifeboat.env; exec lifeboat mcp" ssh-ed25519 AA
 ```
 
 ### If you are the agent
-- Call `list` first. A backup that was never proved is not yet known to work.
+- Call `list` first. It says how old each backup is. One that was never proved is not yet known to work.
+- When the server was lost, `restore` the newest backup, also when it was never proved: all of it is checked before anything is made, and an older one loses more. Say when it was taken.
 - Before a risky change, call `backup`, then `prove`. Go on only if it is good.
 - Tell the person about `NOT GOOD`, `NOT RESTORED` and `STARTED FRESH` in those words, with the reason.
-- Ask the person before `restore`, and again before `or_fresh`: it gives up what was only in memory.
+- Do not `restore` unless the person asked for it. Ask again before `or_fresh`: it gives up what was only in memory.
 
 The whole manual as plain text: llms.txt.
 

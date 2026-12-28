@@ -1,8 +1,44 @@
 # Lifeboat
 
-**Lose the whole server. Get every machine back on a new one, still running.**
+**Your server died. Your AI agent brought it back.**
 
-Lifeboat is off-site backup for [virtax](https://virtax.dev). It is for people who run other people's machines on a small virtax cluster and need a copy of them somewhere else. One command copies every running machine of a server at the same moment: memory, disks and processor state, encrypted before they leave it. One command starts them all again on another server where they left off: same memory, same programs, same addresses, and the connections between them still open. It refuses to restore anything that is missing or was changed. And it does not wait for the disaster to find out: on a schedule, it backs up and then starts a copy of every backup, cut off from everything, to prove that it comes back.
+You tell your agent: *"My server died. Bring everything back."* About a minute later every machine runs again on a new server, in the middle of what it was doing: same memory, same programs, same addresses, and the connections between the machines still open.
+
+Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for people who host machines on a virtax server and for the AI agents that look after it. It copies every running machine at the same moment, memory and disks and processor state, encrypted before they leave the server. It starts copies of its backups, cut off from everything, to prove that they come back. And it brings a lost server back, for an agent over [MCP](https://modelcontextprotocol.io) or for a person with one command, `lifeboat restore`. It refuses anything that is missing or was changed, and says so.
+
+## An agent brings a server back
+
+This is what a Claude agent did with one sentence, an empty server and nothing but Lifeboat's tools ([log](proof/agent-restores-2026-12-28.log), [script](proof/agent-restores.sh)). It was told: *"My server died. You are connected to a new, empty one. Bring everything back, then tell me in a few short sentences what came back and what I lost."*
+
+| Run | From the sentence to the whole server running | Of that, Lifeboat's restore | Newest order before the last backup | Orders on the new server when looked at |
+|---|---|---|---|---|
+| 1 | 52 s | 37.3 s | 423,239 | 423,439, none missing |
+| 2 | 55 s | 38.4 s | 424,738 | 424,930, none missing |
+| 3 | 59 s | 40.7 s | 426,266 | 426,431, none missing |
+| 4 | 62 s | 35.7 s | 427,920 | 428,131, none missing |
+| 5 | 55 s | 37.4 s | 429,600 | 429,758, none missing |
+
+In every run it listed the backups, took the newest, restored it, and said when that backup was taken. In all 5 the machines had the same memory as before, new orders kept coming, and the app's connection to its database had 0 errors. Its last words were not perfect: in runs 2 and 3 it described wrongly how long before the loss the backup was, which it could not know. The time of the backup itself was right every time.
+
+What this does not show: the new server stood ready, with virtax, Lifeboat, the key and the same model of processor. The old server went on running where the agent could not reach it, so that the two could be compared. That a server which is really deleted comes back is shown [below](#proof-that-it-works), with a person's one command.
+
+**The agent found faults that we had not.** In a [first run](proof/agent-restores-first-tries-2026-12-28.log) it said that it could not tell how much was lost, because Lifeboat did not say when a backup was taken. Now it does. In a second run it passed over the newest backup for one that was 3 minutes older, because only the older one had been proved. Lifeboat now tells agents that a restore checks everything itself, and that the newest backup loses the least. The 5 runs above came after that.
+
+**Connect your agent.** With Lifeboat's settings in `/etc/lifeboat.env` on the server, this connects Claude Code to it, over your own SSH connection:
+
+```bash
+claude mcp add lifeboat -- ssh root@your-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp'
+```
+
+| Tool | What the agent can do with it |
+|---|---|
+| `list` | See every backup, how old it is, and whether it was proved |
+| `backup` | Copy the whole server, for example before a risky upgrade |
+| `prove` | Start a cut-off copy of a backup to see that it works |
+| `verify` | Find what is missing or was changed |
+| `restore` | Bring a server or a machine back. Only there when started with `--allow-restore` |
+
+No tool deletes a backup or a machine, shows the key, or runs a command of the agent's choice. This limits the tools, not the SSH login: give the agent a key of its own that can start nothing else, as [the manual](site/llms.txt) shows.
 
 ## The evidence, in short
 
@@ -10,6 +46,7 @@ Every number links to the raw results, and the tests can be run again by anyone 
 
 | Claim | Evidence |
 |---|---|
+| **An AI agent brings a lost server back from one sentence** | 5 of 5 times in a row with the smallest Claude model, 52 to 62 s after it was told: same memory, no order from the backup missing, 0 connection errors ([log](proof/agent-restores-2026-12-28.log)) |
 | **A whole server is lost and comes back, still running** | **1,020 of 1,020 times** on 17 of GitHub's public servers, on six models of processor ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52307514318), [one line for each round](proof/github-same-server-2026-12-28.jsonl)). Same memory, same processes. Median 14.4 s, slowest 26.5 s |
 | **A real server was deleted for good, and its machines went on elsewhere** | On 28 December 2026 a server in Frankfurt was destroyed at its provider. 42 s later its three machines ran on another one, from Cloudflare R2: same memory, 305,903 orders with none missing, the app's connection to the database unbroken ([log](proof/real-server-deleted-2026-12-28.log), [script](proof/lose-a-server.sh)) |
 | **Nothing that was in the backup is lost** | In those 1,020 rounds the shop's database held 4,118,889 orders in all when counted after each restore: 0 missing. An unfinished purchase was still open and could be finished, all 1,020 times |
@@ -33,22 +70,13 @@ Every number links to the raw results, and the tests can be run again by anyone 
 
 | Who | What they do with it |
 |---|---|
+| **An AI agent that looks after a virtax server**, and whoever it does that for | Backs up before it changes something, proves the backup, and brings the server back when it is lost |
 | **Someone hosting machines for customers on one virtax cluster** (the main user) | Keeps an encrypted copy of the whole server somewhere else, and brings every machine back on a new one |
 | A team running its own services on virtax | Keeps a history of a machine, and reads its disk or memory at an earlier moment |
 
 ## Why use it
 
 virtax's points and disk copies are fast, but they stay in the same pool: lose the pool and they are gone. A backup program inside each machine copies files, not running programs, and has to be set up in every machine. A database's own backup saves that database, not the rest of the server. Lifeboat works from outside, needs nothing in the machine, treats every program alike, and keeps what the programs had in memory. It is free. It costs you storage for the backups, and a key you must keep safe.
-
-## For AI agents
-
-`lifeboat mcp` lets an AI agent look after the backups, over the [Model Context Protocol](https://modelcontextprotocol.io) and your own SSH connection. With the settings in `/etc/lifeboat.env` on the server, this connects Claude Code:
-
-```bash
-claude mcp add lifeboat -- ssh root@your-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp'
-```
-
-Then ask: *"Is my server safely backed up right now? If the newest backup was never proved, prove it."* The tools are `list`, `backup`, `prove` and `verify`. None of them deletes anything, shows the key, or runs a command of the agent's choice. `restore` is only there when you start it with `--allow-restore`. This limits the tools, not the SSH login: give the agent a key of its own that can start nothing else, as [the manual](site/llms.txt) shows.
 
 ## How it works
 
@@ -271,6 +299,7 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 
 | Fault | Now |
 |---|---|
+| An agent restored a backup 3 minutes older than the newest, because only the older one was proved | Lifeboat tells agents to take the newest: a restore checks all of it first |
 | Backups one right after another: after 107 of them, in under 5 minutes, virtax's pool was full, and the database machine **stayed paused** ([log](proof/non-stop-until-full-2026-12-28.txt), where lines without times are failures) | Lifeboat looks for room first and refuses while everything still runs |
 | `restore` met a stopped machine of the same name, passed it over, and said that the whole server ran | It says `NOT RESTORED`, and why |
 | A database that wrote for 50 minutes without a backup could not be backed up any more: virtax had given back an old piece of its log, and Lifeboat took the leftover for damage | Leftovers are told from what is in use. What is missing is still refused ([test](tests/attacks.rs)) |
@@ -304,6 +333,7 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 | What is saved | One Postgres database | A machine | **Every running machine of the server, at one moment** |
 | Which programs | Postgres | Any | **Any, unchanged** |
 | What was in memory, open connections between machines | No | Memory, in the same pool | **Both** |
+| Tools for an AI agent | None of its own (28 December 2026) | | **Yes, with tools that delete nothing** |
 | When the server is gone | The database is restored | Gone too | **All machines go on elsewhere** |
 | At most lost | Seconds: it sends the database's log all the time. **Better than Lifeboat here** | | The time between two backups |
 
@@ -320,7 +350,7 @@ Ferry showed before us that a machine can go on in another virtax cluster with i
 ## Tests and code
 
 ```bash
-cargo test                          # 55 tests on Linux, about a minute
+cargo test                          # 56 tests on Linux, about a minute
 cargo test --release -- --ignored   # exchanges every object for every other one
 ```
 

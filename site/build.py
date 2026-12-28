@@ -18,11 +18,11 @@ def table(head, *rows):
 
 AGENT = "claude mcp add lifeboat -- ssh root@your-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp'"
 PAGES = [
-("index", "What Lifeboat is", "It keeps a copy of a whole virtax server somewhere else, and brings the server back from it, still running.", f"""
+("index", "What Lifeboat is", "It keeps a copy of a whole virtax server somewhere else. When the server dies, your AI agent or you bring it back on a new one, still running.", f"""
 <p>virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat takes every running machine off the server, encrypted, to a folder or an S3 bucket of yours.</p>
 <p>When you bring them back, they do not start from zero. Each machine gets its memory, disks and processor state, so its programs go on where they were, and connections between the machines are still open.</p>
 <h2>Who it is for</h2>
-<ul><li><b>You host machines for customers on a virtax server.</b> This is who it was made for.</li><li><b>Your team runs its own services on virtax,</b> and you want a history you can go back to.</li><li><b>You are an AI agent looking after such a server.</b> Start at <a href="agents.html">For AI agents</a>.</li></ul>
+<ul><li><b>You host machines for customers on a virtax server.</b> This is who it was made for.</li><li><b>Your team runs its own services on virtax,</b> and you want a history you can go back to.</li><li><b>You let an AI agent look after your server,</b> or you are that agent. Start at <a href="agents.html">For AI agents</a>.</li></ul>
 <h2>What you need</h2>
 <ul><li>A virtax 0.1.23 server on x86-64 Linux, with <code>vx</code> set up, and root</li><li>A place for the backups: an S3 bucket, or a folder that is not on this server</li><li>A safe place for one key file. Without the key, nobody can read the backups, you included</li></ul>
 <h2>Where to go</h2>
@@ -62,7 +62,7 @@ systemctl enable --now lifeboat
 """),
 ("restore", "Restore a server", "Your server is gone. This is what you do.", f"""
 <h2>Before you start</h2><ul><li>A new server with virtax 0.1.23, and <code>vx</code> set up. Take <b>the same model of processor</b> if you can</li><li>Lifeboat on it: <a href="install.html">the same install line</a></li><li>Your key file, and <code>/etc/lifeboat.env</code> with the same store</li></ul>
-<h2>Bring everything back</h2>{code('''
+<p><b>Would you rather let an AI agent do it?</b> <a href="agents.html">Connect it to the new server</a> and tell it that the old one died.</p><h2>Bring everything back</h2>{code('''
 set -a; . /etc/lifeboat.env; set +a
 lifeboat list
 lifeboat restore
@@ -72,7 +72,7 @@ lifeboat restore
 <h2>Afterwards</h2><ul><li>Point your DNS records to the new server. Lifeboat prints which</li><li>Public ports keep their numbers</li><li>Make a new backup right away</li></ul>
 <h2>Only some files</h2><p>Write a machine’s memory and disks out as files, on any Linux machine with the key:</p>{code("lifeboat extract shop --to ./shop")}
 """),
-("agents", "For AI agents", "Connect Claude, or any agent that speaks MCP, and ask about your backups in plain words.", f"""
+("agents", "For AI agents", "Your server dies. You tell your agent. It brings everything back. Here is how to set that up for Claude, or any agent that speaks MCP.", f"""
 <p>Lifeboat has an MCP server built in. The agent talks to it over your own SSH connection, so nothing new listens on your server. What the tools answer (names of machines and backups, sizes, times) goes to whoever runs your agent’s model, like anything else you show it.</p>
 <h2>Connect it</h2><p>First <a href="install.html">install Lifeboat</a> with its settings in <code>/etc/lifeboat.env</code>. Then, on your own computer, for Claude Code:</p>{code(AGENT)}<p>For other agents, the same as a configuration file:</p>{code('''
 {
@@ -84,11 +84,12 @@ lifeboat restore
   }
 }
 ''')}
-<h2>Then ask</h2><ul><li>“Is my server safely backed up right now?”</li><li>“Back it up before I upgrade the database, and prove the backup.”</li><li>“Check that nothing in last night’s backup was changed.”</li></ul>
+<h2>When the server is lost</h2><p>Get a new server with virtax, put Lifeboat, your key file and the same <code>/etc/lifeboat.env</code> on it (<a href="restore.html">what you need</a>), and connect your agent to it. This time, allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then say it in your own words:</p><div class="note">My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost.</div><p>We tested exactly that 5 times in a row, with the smallest Claude model. Each time the whole server ran again, 52 to 62 seconds after the agent was told. <a href="{REPO}/blob/main/proof/agent-restores-2026-12-28.log">Read what it did</a>.</p>
+<h2>Before that day, ask</h2><ul><li>“Is my server safely backed up right now?”</li><li>“Back it up before I upgrade the database, and prove the backup.”</li><li>“Check that nothing in last night’s backup was changed.”</li></ul>
 <h2>What the agent can do</h2>{table(["Tool", "What it does", "Changes anything?"], ["<code>list</code>", "All backups, and whether each was proved", "No"], ["<code>backup</code>", "Backs up the whole server, or one <code>machine</code>", "Adds a backup. Machines pause for a fraction of a second"], ["<code>prove</code>", "Starts a cut-off copy of a <code>backup</code>, and removes it", "Only the copies"], ["<code>verify</code>", "Reads a <code>backup</code> back and finds damage", "No"], ["<code>restore</code>", "Brings a server or a machine back", "Makes machines. <b>Off unless you allow it</b>"])}
 <h2>What it cannot do</h2><p>No tool deletes a backup or a machine, shows the key, or runs a command of the agent’s choice. Restoring is off. To allow it, end the command with <code>lifeboat mcp --allow-restore</code>.</p>
 <div class="note"><b>This limits the tools, not the login.</b> An agent that can use your SSH key in other ways can do whatever that key can. To hold it to Lifeboat, give it a key of its own, and start that key’s line in <code>authorized_keys</code> with:{code('''restrict,command="set -a; . /etc/lifeboat.env; exec lifeboat mcp" ssh-ed25519 AAAA...''')}</div>
-<h2>If you are the agent</h2><ol><li>Call <code>list</code> first. A backup that was never proved is not yet known to work.</li><li>Before a risky change, call <code>backup</code>, then <code>prove</code>. Go on only if it is good.</li><li>Tell the person about <code>NOT GOOD</code>, <code>NOT RESTORED</code> and <code>STARTED FRESH</code> in those words, with the reason.</li><li>Ask the person before <code>restore</code>, and again before <code>or_fresh</code>: it gives up what was only in memory.</li></ol><p>The whole manual as plain text: <a href="../llms.txt">llms.txt</a>.</p>
+<h2>If you are the agent</h2><ol><li>Call <code>list</code> first. It says how old each backup is. One that was never proved is not yet known to work.</li><li>When the server was lost, <code>restore</code> the newest backup, also when it was never proved: all of it is checked before anything is made, and an older one loses more. Say when it was taken.</li><li>Before a risky change, call <code>backup</code>, then <code>prove</code>. Go on only if it is good.</li><li>Tell the person about <code>NOT GOOD</code>, <code>NOT RESTORED</code> and <code>STARTED FRESH</code> in those words, with the reason.</li><li>Do not <code>restore</code> unless the person asked for it. Ask again before <code>or_fresh</code>: it gives up what was only in memory.</li></ol><p>The whole manual as plain text: <a href="../llms.txt">llms.txt</a>.</p>
 """),
 ("commands", "All commands", "Every command and setting. <code>lifeboat help COMMAND</code> says the same on your server.", f"""
 {table(["Command", "What it does"], ["<code>lifeboat init</code>", "Makes the store, and a key if there is none"], ["<code>lifeboat backup [MACHINE]</code>", "Backs up all running machines at one moment, or one. <code>--keep-point</code> keeps the points in virtax too"], ["<code>lifeboat run --every 15m</code>", "Backs up and proves, again and again. <code>--prove-every 1h</code>, <code>--no-proof</code>, <code>--on-trouble COMMAND</code>"], ["<code>lifeboat prove [BACKUP]</code>", "Starts a backup, cut off, looks, and removes it"], ["<code>lifeboat list</code>", "All backups, and which were proved"], ["<code>lifeboat verify [BACKUP]</code>", "Reads one backup, or all, and finds what is missing or changed"], ["<code>lifeboat restore [BACKUP]</code>", "Brings a server or a machine back. <code>--name NEW</code>, <code>--or-fresh</code>"], ["<code>lifeboat extract BACKUP --to FOLDER</code>", "Writes memory, disks and state as files"], ["<code>lifeboat mcp</code>", "Lets an AI agent list, back up, prove and verify. <code>--allow-restore</code>"])}
@@ -139,7 +140,7 @@ def text(body):
 def main():
     for at, (name, *_) in enumerate(PAGES):
         (HERE / "docs" / f"{name}.html").write_text(page(at))
-    whole = ["# Lifeboat", "> Off-site backup for virtax: lose the whole server, get every machine back on a new one, still running. For people who host machines on virtax, and for AI agents that look after them.", f"Source: {REPO}", "Pages: " + ", ".join(f"[{t}](https://milliebanned.github.io/lifeboat/docs/{n}.html)" for n, t, _, _ in PAGES)]
+    whole = ["# Lifeboat", "> Your server died. Your AI agent brought it back. Off-site backup and recovery for virtax: every machine comes back on a new server, still running. For AI agents that look after servers, and for the people who own them.", f"Source: {REPO}", "Pages: " + ", ".join(f"[{t}](https://milliebanned.github.io/lifeboat/docs/{n}.html)" for n, t, _, _ in PAGES)]
     whole += [f"## {title}\n\n{plain(lead)}\n\n{text(body)}" for _, title, lead, body in PAGES]
     (HERE / "llms.txt").write_text("\n\n".join(whole) + "\n")
 

@@ -14,20 +14,28 @@ const drawLand = () => { const [g, w, h] = fit(land); g.lineWidth = .8;
 const ship = $("ship");
 if (!still) addEventListener("pointermove", e => { if (scrollY > innerHeight) return; mx = e.clientX / innerWidth - .5; const my = e.clientY / innerHeight - .5; ship.style.transform = `translate(${mx * -22}px,${my * -14}px)`; requestAnimationFrame(drawLand); }, { passive: true });
 
-// The film: forty pictures, moved by the scroll.
-const film = $("film"), night = $("story"), says = [...document.querySelectorAll(".say div")], pics = []; let N = 40, last = -1, wanted = 0;
-const paint = () => { if (still) return; let i = wanted; while (i > 0 && !pics[i]?.naturalWidth) i--; const p = pics[i]; if (!p?.naturalWidth) return; const [g, w, h] = fit(film), s = w < 760 ? h * .62 / p.naturalHeight : Math.max(w / p.naturalWidth, h / p.naturalHeight); const pw = p.naturalWidth * s, ph = p.naturalHeight * s; g.fillStyle = "#050708"; g.fillRect(0, 0, w, h); g.drawImage(p, (w - pw) / 2 + (w < 760 ? 0 : w * .1), (h - ph) / 2 - (w < 760 ? h * .06 : 0), pw, ph); };
-const load = () => { for (let i = 0; i < N; i++) { const p = new Image; p.onload = () => { if (i <= wanted) paint(); }; p.src = `assets/f/${String(i).padStart(3, "0")}.webp`; pics.push(p); } };
-const near = new IntersectionObserver(e => { if (e[0].isIntersecting) { near.disconnect(); if (!still) load(); } }, { rootMargin: "120% 0px" }); near.observe(night);
+// The switch: who looks after the server.
+const root = document.documentElement; let who = "ai";
+const choose = (to, keep) => { who = to; root.dataset.for = to; document.querySelectorAll(".switch button").forEach(b => b.setAttribute("aria-pressed", b.dataset.to === to)); if (keep) history.replaceState(null, "", to === "human" ? "#human" : "#agent"); };
+document.querySelectorAll(".switch button").forEach(b => b.onclick = () => { choose(b.dataset.to, true); last = -1; all(); });
+document.querySelectorAll("[data-start]").forEach(a => a.onclick = e => { e.preventDefault(); [...document.querySelectorAll(".start")].find(d => d.offsetHeight).scrollIntoView({ behavior: still ? "auto" : "smooth" }); });
+if (location.hash === "#human") choose("human");
+
+// The film: pictures moved by the scroll, one set with the robot and one with the laptop.
+const film = $("film"), night = $("story"), sets = {}, N = 48; let last = -1, wanted = 0, came = false;
+const paint = () => { if (still) return; if (!came) return; const pics = load(); let i = wanted; while (i > 0 && !pics[i].naturalWidth) i--; const p = pics[i]; if (!p?.naturalWidth) return; const [g, w, h] = fit(film), s = w < 760 ? h * .62 / p.naturalHeight : Math.max(w / p.naturalWidth, h / p.naturalHeight); const pw = p.naturalWidth * s, ph = p.naturalHeight * s; g.fillStyle = "#050708"; g.fillRect(0, 0, w, h); g.drawImage(p, w < 760 ? (w - pw) * .8 : (w - pw) / 2 + w * .14, (h - ph) / 2 - (w < 760 ? h * .06 : 0), pw, ph); };
+const load = () => sets[who] ??= Array.from({ length: N }, (_, i) => { const p = new Image, mine = who; p.onload = () => { if (mine === who && i <= wanted) paint(); }; p.src = `assets/${mine}/${String(i).padStart(3, "0")}.webp`; return p; });
+const near = new IntersectionObserver(e => { if (e[0].isIntersecting && !still) { near.disconnect(); came = true; paint(); } }, { rootMargin: "120% 0px" }); near.observe(night);
 // Where the scroll stands, and the second in the log.
-const times = [[0, 60], [.2, 100], [.27, 124], [.5, 127], [.86, 166], [1, 166]];
-const scroll = () => { if (still) return; const b = night.getBoundingClientRect(), p = clamp(-b.top / (b.height - innerHeight));
-  const open = p < .27 ? 0 : p < .52 ? ease((p - .27) / .25) : p < .58 ? 1 : 1 - ease(clamp((p - .58) / .28)); const f = Math.round(open * (N - 1));
-  if (f !== last) { last = wanted = f; paint(); }
-  let k = 1; while (k < times.length - 1 && p > times[k][0]) k++; const [a, s] = times[k - 1], [c, t] = times[k], sec = Math.round(s + (t - s) * clamp((p - a) / (c - a)));
-  $("clock").textContent = `21:0${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; const n = p < .25 ? 0 : p < .5 ? 1 : p < .8 ? 2 : 3; says.forEach((d, i) => { d.classList.toggle("on", i === n); d.inert = i !== n; }); $("bar").style.scale = `${p} 1`;
+const TIMES = { human: [[0, 60], [.2, 100], [.27, 124], [.42, 127], [.88, 166], [1, 166]], ai: [[0, 0], [.27, 0], [.45, 14], [.88, 52], [1, 52]] };
+const scroll = () => { if (still) return; const b = night.getBoundingClientRect(), p = clamp(-b.top / (b.height - innerHeight)), times = TIMES[who];
+  const f = Math.round(p * (N - 1)); if (f !== last) { last = wanted = f; paint(); }
+  let k = 1; while (k < times.length - 1 && p > times[k][0]) k++; const [a, s] = times[k - 1], [c, t] = times[k], sec = Math.round(s + (t - s) * clamp((p - a) / (c - a))), two = n => String(n).padStart(2, "0");
+  $("clock").textContent = who === "human" ? `21:0${Math.floor(sec / 60)}:${two(sec % 60)}` : `${Math.floor(sec / 60)}:${two(sec % 60)}`;
+  const n = p < .13 ? 0 : p < .4 ? 1 : p < .8 ? 2 : 3; night.querySelectorAll(`.say.${who} > div`).forEach((d, i) => { d.classList.toggle("on", i === n); d.inert = i !== n; }); $("bar").style.scale = `${p} 1`;
   if (innerWidth >= 900) for (const s of sheets) { const next = s.nextElementSibling; if (!next) continue; const over = clamp(1 - (next.getBoundingClientRect().top - 88) / innerHeight); s.style.scale = 1 - over * .06; } };
 const sheets = document.querySelectorAll(".sheet");
+const nav = document.querySelector("nav"), past = () => nav.classList.toggle("past", scrollY > 320); addEventListener("scroll", past, { passive: true }); past();
 addEventListener("scroll", () => requestAnimationFrame(scroll), { passive: true });
 
 // The wall of 1,020 restores.

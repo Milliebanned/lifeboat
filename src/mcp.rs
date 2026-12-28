@@ -14,10 +14,12 @@ use serde_json::{Value, json};
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const TOLD: &str = "Lifeboat backs up every running machine of a virtax server, memory and disks, to a store away from it. \
-Use `list` first: it says which backups there are and whether each was proved. `backup` makes a new one and pauses the \
+Use `list` first: it says which backups there are, when each was taken, and whether it was proved. What happened after a backup was taken is not in it. `backup` makes a new one and pauses the \
 machines for a fraction of a second. `prove` starts a cut-off copy of a backup and removes it again: it is the only way to \
-know that a backup works. `verify` reads a backup back and finds what is missing or was changed. Report what the tools say \
-as it is. `NOT GOOD`, `NOT RESTORED` and `STARTED FRESH` always have to be told to the person. Nothing here deletes \
+know that a backup works. `verify` reads a backup back and finds what is missing or was changed. When a server was lost, `restore` the newest \
+backup of the whole server, also when it was never proved: `restore` checks all of it before it makes anything, and an older \
+one loses more. Take an older one only when the newest is refused or `NOT GOOD`, and say what that costs. Report what the \
+tools say as it is, and say when the restored backup was taken: all that happened since is lost. `NOT GOOD`, `NOT RESTORED` and `STARTED FRESH` always have to be told to the person. Nothing here deletes \
 anything, and nothing here can read the key.";
 
 /// A name of a machine or a backup, and nothing the command could take for an option.
@@ -81,7 +83,7 @@ fn tools(restores: bool) -> Value {
     if restores {
         all.push(tool("restore", "Restore", "Make a whole server, or one machine, run again on this server. Machines that \
             are here already are left alone. Ask the person before you use it.", json!({
-                "backup": text("The backup, or a machine's name for its newest. Leave it out for the newest of the whole server."),
+                "backup": text("The backup, or a machine's name for its newest. Leave it out for the newest of the whole server, which loses the least."),
                 "name": text("What to call the machine, if it is one."),
                 "or_fresh": {"type": "boolean", "description": "Where a machine's memory cannot go on, as on another make of \
                     processor, start it from its disks: what was only in memory is lost. Ask the person first."},

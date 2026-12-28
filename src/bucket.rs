@@ -67,7 +67,7 @@ fn escaped(text: &str, slash: bool) -> String {
 }
 
 /// A time as `20130524T000000Z`.
-fn stamp(seconds: u64) -> String {
+pub fn stamp(seconds: u64) -> String {
     let (days, rest) = (seconds / 86_400, seconds % 86_400);
     // The calendar in years that begin in March, so that the leap day is the last.
     let days = days + 719_468;
