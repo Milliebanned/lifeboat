@@ -1,0 +1,20 @@
+# A tag such as v0.1.0 makes a release. It is built on an older Linux, so that it runs on every system virtax does.
+name: release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: write }
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          [ "v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$GITHUB_REF_NAME" ]
+          cargo build --release --locked
+          cargo test --locked
+          mkdir out && cp target/release/lifeboat LICENSE examples/lifeboat.service out/
+          tar -C out -czf lifeboat-linux-x86_64.tar.gz lifeboat LICENSE lifeboat.service
+          sha256sum lifeboat-linux-x86_64.tar.gz install.sh > SHA256SUMS; cat SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" lifeboat-linux-x86_64.tar.gz install.sh SHA256SUMS --verify-tag --title "Lifeboat $GITHUB_REF_NAME" --notes "Install with \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh\`"
+        env: { GH_TOKEN: "${{ github.token }}" }
