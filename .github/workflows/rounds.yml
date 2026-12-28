@@ -6,21 +6,23 @@ on:
     inputs:
       runners: { description: "How many servers do rounds", default: "1" }
       rounds: { description: "Rounds on each", default: "5" }
-      arrivals: { description: "How many new servers bring back one other server's shop", default: "2" }
+      big: { description: "Large machines, as JSON: GiB of memory, and GiB of random bytes in memory and on disk", default: "[[4,2]]" }
+      shops: { description: "How many servers have their shop leave them", default: "2" }
+      arrivals: { description: "How many new servers bring back each of those shops", default: "2" }
 permissions: { contents: read }
 jobs:
   plan:
     runs-on: ubuntu-latest
-    outputs: { runners: "${{ steps.p.outputs.runners }}", arrivals: "${{ steps.p.outputs.arrivals }}" }
+    outputs: { runners: "${{ steps.p.outputs.runners }}", arrivals: "${{ steps.p.outputs.arrivals }}", shops: "${{ steps.p.outputs.shops }}" }
     steps:
       - id: p
-        env: { R: "${{ inputs.runners }}", A: "${{ inputs.arrivals }}" }
-        run: for v in "runners=$R" "arrivals=$A"; do echo "${v%%=*}=$(jq -cn --argjson n "${v#*=}" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"; done
+        env: { R: "${{ inputs.runners }}", A: "${{ inputs.arrivals }}", S: "${{ inputs.shops }}" }
+        run: for v in "runners=$R" "arrivals=$A" "shops=$S"; do echo "${v%%=*}=$(jq -cn --argjson n "${v#*=}" '[range(1;$n+1)]')" >> "$GITHUB_OUTPUT"; done
   build:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
-      - run: cargo build --release --locked && cargo test --lib --bins --locked && sha256sum target/release/lifeboat
+      - run: cargo build --release --locked && cargo test --lib --bins --test listener --locked && sha256sum target/release/lifeboat
       - uses: actions/upload-artifact@v4
         with: { name: lifeboat, path: target/release/lifeboat, retention-days: 30 }
   same-server:
@@ -42,6 +44,7 @@ jobs:
   leave:
     needs: [plan, build]
     if: needs.plan.outputs.arrivals != '[]'
+    strategy: { fail-fast: false, matrix: { s: "${{ fromJSON(needs.plan.outputs.shops) }}" } }
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -51,7 +54,7 @@ jobs:
       - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
       - run: proof/rounds/leave.sh /tmp/out
       - uses: actions/upload-artifact@v4
-        with: { name: boat, path: /tmp/out, retention-days: 3 }
+        with: { name: "shop-${{ matrix.s }}", path: /tmp/out, retention-days: 3 }
   arrive:
     needs: [plan, leave]
     strategy: { fail-fast: false, matrix: { n: "${{ fromJSON(needs.plan.outputs.arrivals) }}" } }
@@ -62,9 +65,24 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: lifeboat, path: /tmp/lifeboat }
       - uses: actions/download-artifact@v4
-        with: { name: boat, path: /tmp/boat }
+        with: { pattern: "shop-*", path: /tmp/boats }
       - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
-      - run: proof/rounds/arrive.sh /tmp/boat ${{ matrix.n }} /tmp/out
+      - run: proof/rounds/arrive.sh /tmp/boats ${{ matrix.n }} /tmp/out
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "arrive-${{ matrix.n }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }
+  big:
+    needs: build
+    if: inputs.big != '[]'
+    strategy: { fail-fast: false, matrix: { of: "${{ fromJSON(inputs.big) }}" } }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: lifeboat, path: /tmp/lifeboat }
+      - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
+      - run: proof/rounds/big.sh ${{ matrix.of[0] }} ${{ matrix.of[1] }} /tmp/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "big-${{ matrix.of[0] }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }

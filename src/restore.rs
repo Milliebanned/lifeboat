@@ -42,6 +42,8 @@ pub struct Wanted {
     /// The images the helper machine that writes the disks may be made of; the first that can be had is taken. It needs a
     /// shell, `dd` and `sha256sum`.
     pub helpers: Vec<String>,
+    /// Start it anew from its disks, as after a power cut, when its memory cannot go on here.
+    pub or_fresh: bool,
 }
 
 #[derive(Debug)]
@@ -51,6 +53,8 @@ pub struct Restored {
     pub addresses: Vec<String>,
     /// Whether it seems to have been started anew, and not to have gone on.
     pub anew: bool,
+    /// Why virtax could not let it go on from its memory, where it said so.
+    pub because: Option<String>,
     /// How long each part took.
     pub took: Vec<(&'static str, Duration)>,
 }
@@ -97,6 +101,8 @@ fn remove(kind: &str, id: &str) -> Result<()> {
     loop {
         match run("vx", &[kind, "remove", id]) {
             Ok(_) => return Ok(()),
+            // Somebody else removed it.
+            Err(error) if format!("{error:#}").contains(&format!("no such {kind}")) => return Ok(()),
             Err(error) if Instant::now() > until => return Err(error),
             Err(_) => sleep(Duration::from_millis(500)),
         }
@@ -389,6 +395,7 @@ pub(crate) struct Prepared<'a> {
     took: Vec<(&'static str, Duration)>,
     made: Made,
     folder: Folder,
+    or_fresh: bool,
 }
 
 /// Checks the whole backup and makes the machine's disks. `machine` is its description with the networks it has here.
@@ -413,13 +420,13 @@ pub(crate) fn prepare<'a>(store: &Store, backup: &'a Backup, mut machine: Value,
         fs::remove_file(folder.0.join(format!("disk-{block}")))?;
     }
     lap("write the disks");
-    Ok(Prepared { backup, machine, name, disks, took, made, folder })
+    Ok(Prepared { backup, machine, name, disks, took, made, folder, or_fresh: wanted.or_fresh })
 }
 
 impl Prepared<'_> {
     /// Answers the machine, and what was made of it, which is removed unless it is kept.
     pub(crate) fn start(self) -> Result<(Restored, Made)> {
-        let Self { backup, machine, name, disks, mut took, mut made, folder } = self;
+        let Self { backup, machine, name, disks, mut took, mut made, folder, or_fresh } = self;
         let since = Instant::now();
     let boot = backup.described.disks.first().context("the backup describes no disk")?;
     let (mut told, first) = arguments(&machine, boot)?;
@@ -436,6 +443,7 @@ impl Prepared<'_> {
     };
     let saved = Saved {
         state: fs::read(folder.0.join("state"))?,
+        or_fresh,
         assets,
         lay: Box::new(move |region| lay(&memory, size, region)),
     };
@@ -446,9 +454,19 @@ impl Prepared<'_> {
     let id = made.note("machine", &vx(&told)?)?;
     handover.wait(PATIENCE)?;
     let until = Instant::now() + PATIENCE;
-    while phase(&id)? != "running" {
+    let mut because = None;
+    loop {
         crate::go_on()?;
-        ensure!(Instant::now() < until, "the machine was handed over and does not run: virtax calls it {}", phase(&id)?);
+        let now = vx(&["machine", "get", &id, "--json"])?;
+        if now["phase"] == "running" {
+            break;
+        }
+        let waiting = now["waiting"].as_str().unwrap_or_default();
+        if let Some(why) = could_not_start(waiting) {
+            ensure!(or_fresh, "its memory cannot go on here: {why}. Restore it with --or-fresh to start it from its disks, as after a power cut");
+            because.get_or_insert(why);
+        }
+        ensure!(Instant::now() < until, "the machine was handed over and does not run: virtax calls it {}. {waiting}", text(&now, "phase")?);
         sleep(Duration::from_millis(100));
     }
     // Only now may virtax find its monitors at their own sockets again.
@@ -456,6 +474,7 @@ impl Prepared<'_> {
     let up = answers(&id)?;
     // A machine that was started anew has not been up for as long as this took.
     let anew = up <= since.elapsed().as_secs_f64();
+    ensure!(!anew || or_fresh, "it started anew, without the memory it had. Restore it with --or-fresh if its disks are enough");
     took.push(("lay the memory and start", since.elapsed()));
 
     let now = vx(&["machine", "get", &id, "--json"])?;
@@ -466,8 +485,16 @@ impl Prepared<'_> {
     }
     let devices = now["shape"]["devices"].as_array().into_iter().flatten();
     let addresses = devices.filter_map(|device| device["address"].as_str().map(str::to_owned)).collect();
-    Ok((Restored { id, name, addresses, anew, took }, made))
+    Ok((Restored { id, name, addresses, anew, because, took }, made))
     }
+}
+
+/// Why virtax could not start a machine, out of what it says the machine waits for; none while it only takes its time.
+fn could_not_start(waiting: &str) -> Option<String> {
+    let (_, why) = waiting.split_once("could not start it, ")?;
+    // "once since 21:02 UTC: the reason; it is started again at 21:03 UTC"
+    let why = why.split_once("UTC: ").map_or(why, |(_, why)| why);
+    Some(why.rsplit_once("; it is started again").map_or(why, |(why, _)| why).to_owned())
 }
 
 /// The laid out backup, removed when this ends: it holds the machine's memory.
@@ -724,6 +751,15 @@ mod tests {
             "kind":"oci","memory":209715200,"most":{"cpus":2,"memory":478150656}},"tags":["t1"],"wanted":"running"});
         let boot = json!({"id": "dsk_1", "says": {"command": ["/entry"], "args": ["serve"], "workdir": "/srv", "env": {}}});
         (machine, boot)
+    }
+
+    #[test]
+    fn virtax_says_why_a_machine_could_not_start() {
+        let said = "the vmm refused to take the machine: transport error; its worker could not start it, once since 13:16 UTC: \
+                    processor 0: this host's processor lacks features: leaf 0x7.0 Ebx 0x2810 (bits 4, 11); it is started again at 13:16 UTC";
+        assert_eq!(could_not_start(said).unwrap(), "processor 0: this host's processor lacks features: leaf 0x7.0 Ebx 0x2810 (bits 4, 11)");
+        assert_eq!(could_not_start("its disk dsk_1 is being copied"), None);
+        assert_eq!(could_not_start(""), None);
     }
 
     #[test]

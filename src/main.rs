@@ -135,11 +135,18 @@ enum Does {
         /// What to call the machine, if it is one; what it was called when left out
         #[arg(long)]
         name: Option<String>,
+        /// Where a machine's memory cannot go on, as on a processor of another make, start it from its disks, as after a
+        /// power cut. Without this it is not restored
+        #[arg(long)]
+        or_fresh: bool,
         #[command(flatten)]
         by: By,
         #[command(flatten)]
         at: At,
     },
+    /// Listens at a socket for one of virtax's monitors while a restore stands there
+    #[command(hide = true)]
+    Listen { monitor: i32, worker: String },
     /// Write a backup's memory, disks and state out as files
     Extract {
         /// The backup, or a machine's name for its newest
@@ -342,17 +349,24 @@ fn keep_going(every: Duration, on_trouble: Option<&str>, mut round: impl FnMut()
 fn say(restored: &Restored) {
     let addresses: String = restored.addresses.iter().map(|address| format!(", at {address}")).collect();
     let steps = restored.took.iter().map(|(what, took)| format!("{what} {:.1} s", took.as_secs_f64()));
-    println!("{}  {}{addresses}", restored.id, restored.name);
+    let fresh = if restored.anew { "  STARTED FRESH from its disks, without its memory" } else { "" };
+    println!("{}  {}{addresses}{fresh}", restored.id, restored.name);
+    if let Some(because) = &restored.because {
+        eprintln!("    it could not go on: {because}");
+    }
     eprintln!("    {}", steps.collect::<Vec<_>>().join(", "));
 }
 
 fn restore_all(store: &Store, server: &Server, wanted: &Wanted) -> Result<()> {
     let since = Instant::now();
     let whole = server::restore(store, server, wanted)?;
-    let mut missing = 0;
+    let (mut missing, mut fresh) = (0, 0);
     for (name, came) in &whole.machines {
         match came {
-            Came::Back(restored) => say(restored),
+            Came::Back(restored) => {
+                fresh += usize::from(restored.anew);
+                say(restored);
+            }
             Came::Here(id) => println!("{id}  {name}, was here already and is left alone"),
             Came::Not(why) => {
                 missing += 1;
@@ -373,14 +387,27 @@ fn restore_all(store: &Store, server: &Server, wanted: &Wanted) -> Result<()> {
         eprintln!("was not in the backup: {what} ({why})");
     }
     ensure!(missing == 0, "{missing} things did not come back; the rest runs. Run this again once the reasons are gone");
-    eprintln!("the whole server runs again after {:.1} s, from the moment of {}", since.elapsed().as_secs_f64(), server.name);
+    let took = since.elapsed().as_secs_f64();
+    match fresh {
+        0 => eprintln!("the whole server runs again after {took:.1} s, from the moment of {}", server.name),
+        _ => eprintln!(
+            "the whole server is back after {took:.1} s, with its disks as they were at the moment of {}; {fresh} of {} machines started fresh",
+            server.name,
+            whole.machines.len()
+        ),
+    }
     Ok(())
 }
 
 fn main() -> Result<()> {
     let since = Instant::now();
+    let does = Lifeboat::parse().does;
+    if let Does::Listen { monitor, worker } = does {
+        return lifeboat::handover::listen_for(monitor, &worker);
+    }
     lifeboat::end_in_order()?;
-    match Lifeboat::parse().does {
+    match does {
+        Does::Listen { .. } => {}
         Does::Init(At { store, key }) => {
             if !key.exists() {
                 make_key(&key)?;
@@ -455,14 +482,14 @@ fn main() -> Result<()> {
                 since.elapsed().as_secs_f64()
             );
         }
-        Does::Restore { backup, name, by: By { work, helpers }, at } => {
+        Does::Restore { backup, name, or_fresh, by: By { work, helpers }, at } => {
             let store = Store::open(&at.store, &at.key)?;
             let (_, servers) = stored(&store, &at.key)?;
             let whole = match &backup {
                 None => Some(servers.last().context("there is no backup of the whole server; name a machine")?),
                 Some(asked) => servers.iter().find(|name| *name == asked),
             };
-            let wanted = Wanted { name, work, helpers };
+            let wanted = Wanted { name, work, helpers, or_fresh };
             if let Some(whole) = whole {
                 let good = |name: &&String| Proof::read(&store, Kind::Server, name).is_ok_and(|it| it.is_some_and(|it| it.good()));
                 let proof = Proof::read(&store, Kind::Server, whole).ok().flatten();
@@ -480,8 +507,9 @@ fn main() -> Result<()> {
             })?;
             say(&restored);
             eprintln!(
-                "{} runs again after {:.1} s, from the moment of {}",
+                "{} {} after {:.1} s, from the moment of {}",
                 restored.name,
+                if restored.anew { "started fresh from its disks" } else { "runs again" },
                 since.elapsed().as_secs_f64(),
                 found.name
             );

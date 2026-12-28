@@ -148,7 +148,7 @@ pub fn prove(store: &Store, kind: Kind, of: &str, backups: &[Backup], work: &Pat
     let source = helper_disk(helpers, &mut helper)?;
     let prepared = side_by_side(copies.iter().zip(looked).collect(), |(copy, machine)| {
         let name = Some(format!("{PROOF}{}-{}", std::process::id(), copy.machine_name));
-        prepare(store, copy, machine?, &Wanted { name, work: work.to_owned(), helpers: Vec::new() }, &source)
+        prepare(store, copy, machine?, &Wanted { name, work: work.to_owned(), helpers: Vec::new(), or_fresh: false }, &source)
     });
     drop(helper);
     let running: Vec<Result<(Restored, Made)>> = prepared.into_iter().map(|one| one?.start()).collect();

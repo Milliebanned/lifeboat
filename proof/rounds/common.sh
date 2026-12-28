@@ -18,7 +18,7 @@ wipe(){
 }
 # How many things of the shop are on the server: 0 after a wipe.
 here(){ echo $(( $(vx machine list --json | jq '.machines|length') + $(vx disk list --json | jq '[.disks[]|select(.name!="lifeboat-helper")]|length') + $(vx network list --json | jq '.networks|length') + $(vx port list --json | jq '.ports|length') + $(vx host list --json | jq '.hosts|length') )); }
-helper(){ local h; h=$(vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper --json | jq -r .id); timeout 90 vx disk wait $h >/dev/null; }
+helper(){ local h; vx disk list --json | jq -e '.disks[]|select(.name=="lifeboat-helper")' >/dev/null && return; h=$(vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper --json | jq -r .id); timeout 90 vx disk wait $h >/dev/null; }
 newest(){ X "$(id app)" -- tail -n 1 /ram/orders; }
 memory(){ X "$(id app)" -- cat /ram/status | sed -E 's/ last=[0-9]*//'; }
 # Looks whether the shop went on from the backup. Sets the variables that `line` writes.
@@ -36,6 +36,6 @@ look(){ # the shop's memory, and the newest order just before and just after the
 line(){ # more fields, as JSON, first
   jq -cn --argjson more "$1" --arg cpu "$CPU" --arg backup "$B" --arg s "$seconds" --arg c "$code" --argjson before "${2:-0}" --argjson after "${3:-0}" \
    --argjson good $good --argjson same $same --argjson on $went_on --argjson kept $kept --argjson web $web --arg count "$count" --arg max "$max" --arg gaps "$gaps" --arg errors "$errors" --arg held "$held" --rawfile told restore.log \
-   '$more + {good:$good, backup:$backup, exit:($c|tonumber), seconds:($s|tonumber), same_memory:$same, orders_go_on:$on, orders_at_backup:[$before,$after], nothing_sold_is_lost:$kept, orders:($max|tonumber?), orders_counted:($count|tonumber?), gaps:($gaps|tonumber?), connection_errors:($errors|tonumber?), open_purchase_unseen:($held=="0"), web_answers:$web, processor:$cpu} + (if $good then {} else {told:($told[-1500:])} end)'
+   '$more + {good:$good, backup:$backup, exit:($c|tonumber), seconds:($s|tonumber), same_memory:$same, orders_go_on:$on, orders_at_backup:[$before,$after], nothing_sold_is_lost:$kept, orders:($max|tonumber? // null), orders_counted:($count|tonumber? // null), gaps:($gaps|tonumber? // null), connection_errors:($errors|tonumber? // null), open_purchase_unseen:($held=="0"), web_answers:$web, processor:$cpu} + (if $good then {} else {told:($told[-1500:])} end)'
 }
-bring(){ local t0; t0=$(date +%s.%N); L restore $B > restore.log 2>&1; code=$?; seconds=$(date +%s.%N | awk -v a=$t0 '{printf "%.1f",$1-a}'); }
+bring(){ local t0; t0=$(date +%s.%N); L restore "$@" $B > restore.log 2>&1; code=$?; seconds=$(date +%s.%N | awk -v a=$t0 '{printf "%.1f",$1-a}'); }

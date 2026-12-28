@@ -6,6 +6,9 @@
 //! and the saved state is added to the request. If that fails, the request does not go on at all: the machine must never
 //! start anew from a restored disk and look as if it had come back.
 //!
+//! When virtax wants a monitor to end, it looks who listens at its socket and ends that process. So that this is not ended
+//! in the monitor's place, a small process of its own listens for each stand, and ends the monitor when it is told to.
+//!
 //! It never stands at the socket of a monitor that runs a machine already: whatever becomes of this process, virtax
 //! reaches the machines that were there before.
 
@@ -13,29 +16,40 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write as _};
 use std::net::Shutdown;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+use signal_hook::iterator::SignalsInfo;
+use signal_hook::iterator::exfiltrator::origin::{Origin, WithOrigin};
 
 /// Where virtax's monitors have their sockets.
 pub const MONITORS: &str = "/run/virtax/vmm";
 /// What a monitor's own socket is called while this stands in its place.
 const ASIDE: &str = "lifeboat";
+/// What the process is called that ends monitors.
+const WORKER: &str = "virtax-worker";
 /// More than this does not fit into one request.
 const MOST_STATE: usize = 900 << 10;
 const FRAME: usize = 16384;
+/// virtax gives a monitor 10 s to end by itself.
+const ENDS_WITHIN: Duration = Duration::from_secs(8);
 
 /// What the machine is given.
 pub struct Saved {
     pub state: Vec<u8>,
     /// The name of the assets it saw, and the file they are in.
     pub assets: Option<(String, PathBuf)>,
+    /// Whether it may be started anew from its disks when it cannot go on.
+    pub or_fresh: bool,
     /// Lays its memory into the region of this name.
     pub lay: Box<dyn Fn(&str) -> Result<()> + Send + Sync>,
 }
@@ -45,6 +59,8 @@ struct Shared {
     disk: String,
     saved: Saved,
     done: Mutex<Option<Result<(), String>>>,
+    /// The monitor that was given the machine.
+    given_to: Mutex<Option<PathBuf>>,
     told: Condvar,
     /// One request at a time is changed.
     changing: Mutex<()>,
@@ -104,6 +120,7 @@ impl Handover {
             disk: disk.to_owned(),
             saved,
             done: Mutex::new(None),
+            given_to: Mutex::new(None),
             told: Condvar::new(),
             changing: Mutex::new(()),
             over: AtomicBool::new(false),
@@ -194,6 +211,8 @@ fn stand_at(path: &Path, shared: &Arc<Shared>) -> Result<()> {
     let _ = fs::remove_file(&making);
     let listener = UnixListener::bind(&making)?;
     listener.set_nonblocking(true)?;
+    // The tests of this file have no program that could listen for them; tests/listener.rs tries it.
+    let mut listens = if cfg!(test) { None } else { Some(listen_apart(Path::new("/proc/self/exe"), &listener, who_listens(&real)?, WORKER)?) };
     // In one step: whoever connects finds the monitor or this, and never nothing.
     fs::rename(&making, path)?;
     let shared = shared.clone();
@@ -201,27 +220,101 @@ fn stand_at(path: &Path, shared: &Arc<Shared>) -> Result<()> {
         // It ends with the hand-over: a schedule makes many of them in one process.
         while !shared.over.load(Ordering::Relaxed) {
             let Ok((worker, _)) = listener.accept() else {
+                if listens.as_mut().is_some_and(|it| !matches!(it.try_wait(), Ok(None))) {
+                    // virtax had this monitor ended.
+                    return;
+                }
                 thread::sleep(Duration::from_millis(5));
                 continue;
             };
             let Ok(monitor) = UnixStream::connect(&real) else { continue };
             if worker.set_nonblocking(false).is_ok() {
-                pass(worker, monitor, &shared);
+                pass(worker, monitor, &real, &shared);
             }
+        }
+        if let Some(mut listens) = listens {
+            let _ = (listens.kill(), listens.wait());
         }
     });
     Ok(())
 }
 
-fn pass(worker: UnixStream, monitor: UnixStream, shared: &Arc<Shared>) {
+/// The process that listens at a socket, as virtax looks for it.
+#[cfg(target_os = "linux")]
+fn who_listens(socket: &Path) -> Result<i32> {
+    Ok(rustix::net::sockopt::socket_peercred(&UnixStream::connect(socket)?)?.pid.as_raw_nonzero().get())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn who_listens(_: &Path) -> Result<i32> {
+    bail!("virtax only runs on Linux")
+}
+
+/// Has a process of its own be the one that listens at this socket, on behalf of a monitor. Whoever connects is still
+/// answered here.
+///
+/// # Errors
+///
+/// When it cannot be started.
+pub fn listen_apart(program: &Path, listener: &UnixListener, monitor: i32, worker: &str) -> Result<Child> {
+    let mut child = Command::new(program)
+        .args(["listen", &monitor.to_string(), worker])
+        .stdin(OwnedFd::from(listener.try_clone()?))
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut ready = [0];
+    let told = child.stdout.take().context("no way to hear it")?.read_exact(&mut ready);
+    if told.is_err() {
+        let _ = (child.kill(), child.wait());
+        bail!("the process that listens for a monitor did not start");
+    }
+    Ok(child)
+}
+
+/// What that process does: it listens at the socket it was given as its input, until `worker` tells it to end. Then it ends
+/// the monitor, and itself. Anybody else who tells it so, such as a system that ends a whole service, does not mean the
+/// monitor, which may run a machine by now.
+///
+/// # Errors
+///
+/// When it cannot listen.
+pub fn listen_for(monitor: i32, worker: &str) -> Result<()> {
+    let monitor = Pid::from_raw(monitor).context("no such process")?;
+    let whose = rustix::process::getppid();
+    let mut told = SignalsInfo::<WithOrigin>::new([signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP])?;
+    // Linux keeps for each socket who called this last, and tells whoever connects.
+    rustix::net::listen(std::io::stdin(), 128)?;
+    std::io::stdout().write_all(b"!")?;
+    std::io::stdout().flush()?;
+    let from_worker = |origin: Origin| {
+        let who = origin.process.map(|it| fs::read_to_string(format!("/proc/{}/comm", it.pid)).unwrap_or_default());
+        origin.signal == signal_hook::consts::SIGTERM && who.is_some_and(|who| who.trim_end() == worker)
+    };
+    // When the restore is gone, nobody answers at this socket any more.
+    while rustix::process::getppid() == whose {
+        if told.pending().any(from_worker) {
+            let _ = kill_process(monitor, Signal::TERM);
+            let until = Instant::now() + ENDS_WITHIN;
+            while test_kill_process(monitor).is_ok() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(10));
+            }
+            let _ = kill_process(monitor, Signal::KILL);
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+fn pass(worker: UnixStream, monitor: UnixStream, real: &Path, shared: &Arc<Shared>) {
     let (Ok(mut from), Ok(mut to)) = (monitor.try_clone(), worker.try_clone()) else { return };
     thread::spawn(move || {
         let _ = std::io::copy(&mut from, &mut to);
         let _ = (from.shutdown(Shutdown::Both), to.shutdown(Shutdown::Both));
     });
-    let shared = shared.clone();
+    let (shared, real) = (shared.clone(), real.to_owned());
     thread::spawn(move || {
-        let _ = requests(&worker, &monitor, &shared);
+        let _ = requests(&worker, &monitor, &real, &shared);
         let _ = (worker.shutdown(Shutdown::Both), monitor.shutdown(Shutdown::Both));
     });
 }
@@ -255,7 +348,7 @@ impl Frame {
 }
 
 /// Passes on what the worker asks a monitor, HTTP/2 frame by frame. The first message of each stream is looked at whole.
-fn requests(mut worker: &UnixStream, mut monitor: &UnixStream, shared: &Shared) -> Result<()> {
+fn requests(mut worker: &UnixStream, mut monitor: &UnixStream, real: &Path, shared: &Shared) -> Result<()> {
     let mut greeting = [0; 24];
     worker.read_exact(&mut greeting)?;
     monitor.write_all(&greeting)?;
@@ -275,7 +368,7 @@ fn requests(mut worker: &UnixStream, mut monitor: &UnixStream, shared: &Shared) 
             continue;
         }
         looked.insert(frame.stream);
-        if let Some(changed) = whole.map(|message| change(&message, shared)).transpose()?.flatten() {
+        if let Some(changed) = whole.map(|message| change(&message, real, shared)).transpose()?.flatten() {
             let rest = bytes.split_off(5 + changed.0);
             bytes.truncate(1);
             bytes.extend((changed.1.len() as u32).to_be_bytes());
@@ -299,16 +392,21 @@ fn message(bytes: &[u8]) -> Option<usize> {
 }
 
 /// The message with what was saved added, if it is the machine's `Take`; and how long it was.
-fn change(message: &[u8], shared: &Shared) -> Result<Option<(usize, Vec<u8>)>> {
+fn change(message: &[u8], real: &Path, shared: &Shared) -> Result<Option<(usize, Vec<u8>)>> {
     let id = shared.disk.as_bytes();
     if !message.windows(id.len()).any(|part| part == id) {
         return Ok(None);
     }
     let _one = shared.changing.lock().unwrap_or_else(PoisonError::into_inner);
     let already = matches!(&*shared.done(), Some(Ok(())));
+    let mut given_to = shared.given_to.lock().unwrap_or_else(PoisonError::into_inner);
     if already {
+        // Another monitor hears of it: the first could not make it go on, and virtax would now start it anew.
+        let anew = given_to.as_deref() != Some(real);
+        ensure!(!anew || shared.saved.or_fresh, "the machine could not go on, and must not start anew");
         return Ok(None);
     }
+    *given_to = Some(real.to_owned());
     let given = give(message, &shared.saved);
     *shared.done() = Some(given.as_ref().map(|_| ()).map_err(|error| format!("{error:#}")));
     shared.told.notify_all();
@@ -417,6 +515,7 @@ mod tests {
         let laid = scene.laid.clone();
         Saved {
             state: vec![7; 40_000],
+            or_fresh: false,
             assets: Some(("ab".into(), "/a/file".into())),
             lay: Box::new(move |name| {
                 laid.lock().unwrap().push(name.to_owned());
@@ -495,6 +594,31 @@ mod tests {
         monitor.read_exact(&mut [0; 24]).unwrap();
         let _ = monitor.set_read_timeout(Some(Duration::from_secs(5)));
         assert!(received(&mut monitor, 1).is_err());
+    }
+
+    #[test]
+    fn a_machine_that_could_not_go_on_starts_anew_only_when_that_was_asked_for() {
+        for or_fresh in [false, true] {
+            let scene = scene();
+            let handover = Handover::stand(scene.dir.path(), "dsk_ours", Saved { or_fresh, ..saved(&scene, false) }).unwrap();
+            let (_worker, mut monitor) = connected(&scene, &[data(1, END, &grpc(&take("dsk_ours")))]);
+            assert!(received(&mut monitor, 1).unwrap().len() > 40_000);
+            handover.wait(Duration::from_secs(5)).unwrap();
+            // That monitor could not build it, so virtax asks the next one.
+            let next = UnixListener::bind(scene.dir.path().join("vmm.2.sock")).unwrap();
+            while !fs::symlink_metadata(scene.dir.path().join("vmm.2.lifeboat")).is_ok() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(50));
+            let mut worker = UnixStream::connect(scene.dir.path().join("vmm.2.sock")).unwrap();
+            worker.write_all(&[GREETING.as_slice(), &data(1, END, &grpc(&take("dsk_ours"))).bytes()].concat()).unwrap();
+            let (mut monitor, _) = next.accept().unwrap();
+            monitor.read_exact(&mut [0; 24]).unwrap();
+            let _ = monitor.set_read_timeout(Some(Duration::from_secs(5)));
+            let heard = received(&mut monitor, 1);
+            assert_eq!(heard.is_ok(), or_fresh);
+            assert!(heard.is_err() || heard.unwrap() == grpc(&take("dsk_ours")), "as virtax asked for it, with no old state");
+        }
     }
 
     #[test]

@@ -21,4 +21,4 @@ for r in $(seq 1 $ROUNDS); do
 done
 # The purchase begun before round 1 and never finished is finished now.
 A=$(id app); X $A -- touch /ram/finish; sleep 1.5; fin=$(X $A -- cat /ram/held); ok=false; [[ $fin == *"finished: reserved"* ]] && ok=true
-jq -cn --argjson r $RUNNER --argjson ok $ok --arg o "$(newest)" --arg mb "$(sudo du -sm backups | cut -f1)" '{runner:$r, purchase_open_since_before_round_1_finished:$ok, orders_in_all:($o|tonumber?), store_mb:($mb|tonumber)}' | tee $OUT/end-$RUNNER.json
+jq -cn --argjson r $RUNNER --argjson ok $ok --arg o "$(newest)" --arg mb "$(sudo du -sm backups | cut -f1)" '{runner:$r, purchase_open_since_before_round_1_finished:$ok, orders_in_all:($o|tonumber? // null), store_mb:($mb|tonumber)}' | tee $OUT/end-$RUNNER.json
