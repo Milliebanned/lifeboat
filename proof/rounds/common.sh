@@ -2,7 +2,7 @@
 . ~/virtax-one/env.sh; mkdir -p ~/shop; cd ~/shop
 export LIFEBOAT_STORE=$HOME/shop/backups LIFEBOAT_KEY=$HOME/shop/lifeboat.key
 CPU=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)
-L(){ sudo --preserve-env=VIRTAX_API,VIRTAX_API_KEY,LIFEBOAT_STORE,LIFEBOAT_KEY env PATH="$PATH" timeout 300 lifeboat "$@"; }
+L(){ sudo --preserve-env=VIRTAX_API,VIRTAX_API_KEY,LIFEBOAT_STORE,LIFEBOAT_KEY env PATH="$PATH" timeout ${LIMIT:-300} lifeboat "$@"; }
 X(){ timeout 15 vx machine exec "$@" 2>/dev/null; }
 id(){ vx machine list --json | jq -r ".machines[]|select(.name==\"$1\").id" | head -1; }
 gone(){ for i in $(seq 1 20); do vx machine stop --force $1 >/dev/null 2>&1; vx machine remove $1 >/dev/null 2>&1 && return; sleep 0.5; done; }

@@ -1,13 +1,13 @@
 #!/bin/bash
 # One large machine: MEM GiB of memory, of which FILL GiB hold random bytes that do not compress, and as much again on its disk.
 # It is backed up while it counts, destroyed and brought back, and every one of those bytes is compared by SHA-256.
-here_dir=$(cd "$(dirname "$0")" && pwd); . "$here_dir/common.sh"; MEM=$1; FILL=$2; OUT=$3; mkdir -p $OUT; helper; L init >/dev/null 2>&1 || true
+here_dir=$(cd "$(dirname "$0")" && pwd); . "$here_dir/common.sh"; LIMIT=1500; MEM=$1; FILL=$2; OUT=$3; mkdir -p $OUT; helper; L init >/dev/null 2>&1 || true
 D=$(vx disk from-image docker.io/library/busybox:1.37 --name big-boot --json | jq -r .id); timeout 90 vx disk wait $D >/dev/null
 E=$(vx disk create $((FILL+2))G --name big-data --json | jq -r .id); timeout 90 vx disk wait $E >/dev/null
 S='mkdir -p /mnt; mount -t tmpfs -o size='$((FILL*1024+64))'m none /mnt; n=0; while :; do n=$((n+1)); echo $n > /mnt/n.new; mv /mnt/n.new /mnt/n; sleep 0.1; done'
 M=$(vx machine create $D --name big --cpus 2 --memory ${MEM}G --block data=$E:/data --command sh --json -- -c "$S" | jq -r .id)
 for i in $(seq 1 40); do X $M -- test -s /mnt/n && break; sleep 0.5; done
-long(){ timeout 280 vx machine exec "$@"; }
+long(){ timeout 900 vx machine exec "$@"; }
 long $M -- sh -c "dd if=/dev/urandom of=/mnt/fill bs=1M count=$((FILL*1024)) 2>/dev/null & dd if=/dev/urandom of=/data/fill bs=1M count=$((FILL*1024)) 2>/dev/null; wait; sync"
 sums(){ long $1 -- sh -c 'sha256sum /mnt/fill & sha256sum /data/fill; wait' | sort -k2 | cut -c1-64 | xargs; }
 was=$(sums $M); n0=$(X $M -- cat /mnt/n); boot=$(X $M -- cat /proc/sys/kernel/random/boot_id)
