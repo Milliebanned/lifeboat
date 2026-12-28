@@ -38,7 +38,13 @@ If a machine cannot come back, what was made of it is removed again, the others 
 
 ## How to run it
 
-You need a virtax 0.1.23 server on x86-64 Linux with `vx` set up, root (the pool is only readable by root), a C compiler, and Rust 1.86 or later.
+You need a virtax 0.1.23 server on x86-64 Linux with `vx` set up, and root (the pool is only readable by root). This downloads the newest release, checks its SHA-256 and puts one program, `lifeboat`, in `/usr/local/bin`:
+
+```bash
+curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh
+```
+
+Or build it yourself, with a C compiler and Rust 1.86 or later:
 
 ```bash
 git clone https://github.com/Milliebanned/lifeboat
@@ -79,7 +85,10 @@ On a new server with virtax and `vx` set up, with the backups and the key at han
 ```bash
 lifeboat restore                   # the whole server, from its newest backup
 lifeboat restore shop              # or one machine
+lifeboat restore --or-fresh        # machines that cannot go on here start from their disks
 ```
+
+**The new server's processor matters.** A machine's memory can only go on where the processor has every feature the machine was shown. The same model is the safe choice; another make, or an older model, is usually refused. Lifeboat then says which features are missing, removes what it made of that machine, and does not pretend. With `--or-fresh` such a machine starts from its disks instead, as after a power cut: what was written to disk is there, what was only in memory is not, and Lifeboat marks it `STARTED FRESH`.
 
 It prints each new machine's id. A machine has the address, disks, networks and settings it had. Public ports keep their numbers, on the new server's own address. For host names it prints where to point the DNS record; their certificates are issued anew. Restoring needs a small helper machine that writes the disks. Its image is downloaded once for each restore, from the first of three registries that gives it (`--helper` names others). To restore without the internet, make its disk beforehand:
 
@@ -216,7 +225,7 @@ cargo test --release -- --ignored   # exchanges every object for every other one
 
 ## What is not finished
 
-- Both servers had the same kind of processor and the same virtax version. Others are not tested; virtax refuses a processor that lacks what the machine was shown.
+- A machine goes on only on a processor with all the features it was shown (see [How to run it](#how-to-run-it)); elsewhere it can only start fresh from its disks. Lifeboat finds this out while restoring, not before. Other virtax versions are not tested.
 - Machines with secrets from virtax's stores, guest services or an EVPN network are not restored, with the reason. A backup warns of it.
 - Stopped machines are not backed up, only running and paused ones. Neither are disks no machine has, SSH gateways, DNS zones, stores of secrets and registry credentials. A backup lists what it leaves out. A certificate you brought yourself has to be brought again.
 - Connections between the machines stay open. Those from outside, for example a visitor's, are not carried over.
