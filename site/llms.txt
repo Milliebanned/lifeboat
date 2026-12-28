@@ -1,0 +1,338 @@
+# Lifeboat
+
+> Off-site backup for virtax: lose the whole server, get every machine back on a new one, still running. For people who host machines on virtax, and for AI agents that look after them.
+
+Source: https://github.com/Milliebanned/lifeboat
+
+Pages: [What Lifeboat is](https://milliebanned.github.io/lifeboat/docs/index.html), [Install and first backup](https://milliebanned.github.io/lifeboat/docs/install.html), [Back up on a schedule](https://milliebanned.github.io/lifeboat/docs/schedule.html), [Restore a server](https://milliebanned.github.io/lifeboat/docs/restore.html), [For AI agents](https://milliebanned.github.io/lifeboat/docs/agents.html), [All commands](https://milliebanned.github.io/lifeboat/docs/commands.html), [Limits and safety](https://milliebanned.github.io/lifeboat/docs/limits.html)
+
+## What Lifeboat is
+
+It keeps a copy of a whole virtax server somewhere else, and brings the server back from it, still running.
+
+virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat takes every running machine off the server, encrypted, to a folder or an S3 bucket of yours.
+
+When you bring them back, they do not start from zero. Each machine gets its memory, disks and processor state, so its programs go on where they were, and connections between the machines are still open.
+
+### Who it is for
+
+- You host machines for customers on a virtax server. This is who it was made for.
+- Your team runs its own services on virtax, and you want a history you can go back to.
+- You are an AI agent looking after such a server. Start at For AI agents.
+
+### What you need
+
+- A virtax 0.1.23 server on x86-64 Linux, with `vx` set up, and root
+- A place for the backups: an S3 bucket, or a folder that is not on this server
+- A safe place for one key file. Without the key, nobody can read the backups, you included
+
+### Where to go
+
+| You want to | Go to |
+|---|---|
+| Make your first backup | Install and first backup |
+| Never think about it again | Back up on a schedule |
+| Get a lost server back | Restore a server |
+| Let Claude or another agent do it | For AI agents |
+| Know what it cannot do | Limits |
+
+## Install and first backup
+
+From nothing to a backup that has been started and proved.
+
+### Install it
+
+On the virtax server, as root. This downloads the newest release, checks its SHA-256, and puts one program in `/usr/local/bin`.
+
+```
+curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh
+```
+
+### Say where backups go
+
+Put the settings in `/etc/lifeboat.env`. The schedule and AI agents read the same file. For a bucket:
+
+```
+LIFEBOAT_STORE=s3://my-backups/server-1
+LIFEBOAT_KEY=/root/lifeboat.key
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=auto
+AWS_ENDPOINT_URL=https://storage.example.com
+VIRTAX_API=...
+VIRTAX_API_KEY=...
+```
+
+Leave out `AWS_ENDPOINT_URL` for Amazon’s own S3, and set your region. For a folder, such as a disk mounted from another server, leave out all four `AWS_` lines:
+
+```
+LIFEBOAT_STORE=/mnt/elsewhere/backups
+```
+
+`VIRTAX_API` and `VIRTAX_API_KEY` are what `vx` uses to reach your cluster. Then let only root read the file, and load it:
+
+```
+chmod 600 /etc/lifeboat.env
+set -a; . /etc/lifeboat.env; set +a
+```
+
+### Make the store and the key
+
+```
+lifeboat init
+```
+
+Copy the key off this server now. If the server is lost and the key was only there, the backups cannot be opened by anyone.
+
+### Back up
+
+```
+lifeboat backup
+```
+
+This copies every running machine, its public ports and its host names. The machines stand still together for about a quarter of a second. Add a name to back up only one machine: `lifeboat backup shop`.
+
+### Prove it
+
+```
+lifeboat prove
+```
+
+Lifeboat starts copies from the backup, cut off from your real machines and from the internet, looks whether they go on, and removes them. If this says it is good, you have a backup.
+
+Next: do this on a schedule.
+
+## Back up on a schedule
+
+Lifeboat backs up, starts each backup to prove it, and tells you when something is wrong.
+
+### Try it by hand
+
+This runs until you end it. You choose how often: `90s`, `15m`, `6h` or `1d`.
+
+```
+lifeboat run --every 6h
+```
+
+### Be told about trouble
+
+Give it any command. It runs when a backup fails or does not prove good, with the reason in `LIFEBOAT_TROUBLE`:
+
+```
+lifeboat run --every 15m --on-trouble 'echo "$LIFEBOAT_TROUBLE" | mail -s "backup trouble" you@example.com'
+```
+
+### Keep it running
+
+As a systemd service, with the settings from `/etc/lifeboat.env`:
+
+```
+curl -fsSL https://raw.githubusercontent.com/Milliebanned/lifeboat/main/examples/lifeboat.service -o /etc/systemd/system/lifeboat.service
+systemctl enable --now lifeboat
+```
+
+It backs up every 15 minutes. Change that in the file’s `ExecStart` line.
+
+### How often is sensible
+
+What happened since the newest backup is what you can lose. But each backup also takes room in virtax’s own pool, and gets it back only when the server is restored:
+
+| A busy disk, backed up every | Takes from virtax’s pool |
+|---|---|
+| 15 min | 6 GiB a day, up to 12 |
+| 1 min | 3.8 GiB an hour |
+| 5 s | 45 GiB an hour |
+
+Lifeboat says when fewer than 500 more backups fit. When none fits, it stops before it pauses anything.
+
+To back up more often than a proof takes, prove less often: `lifeboat run --every 1m --prove-every 1h`.
+
+### Add your own check
+
+Lifeboat sees that a machine goes on. Whether your program is well, you know best. Give the machine a command; it is run in the copy, never in the real machine, and has 30 seconds to succeed:
+
+```
+vx machine update db --label "lifeboat.check=pg_isready -U postgres"
+```
+
+## Restore a server
+
+Your server is gone. This is what you do.
+
+### Before you start
+- A new server with virtax 0.1.23, and `vx` set up. Take the same model of processor if you can
+- Lifeboat on it: the same install line
+- Your key file, and `/etc/lifeboat.env` with the same store
+
+### Bring everything back
+
+```
+set -a; . /etc/lifeboat.env; set +a
+lifeboat list
+lifeboat restore
+```
+
+Without a name it takes the newest backup of the whole server. Give a backup’s name for an older one, or a machine’s name for only that machine: `lifeboat restore shop`.
+
+### Read what it says
+
+| It says | It means |
+|---|---|
+| the whole server runs again | Everything is back, with its memory |
+| `NOT RESTORED` | This one did not come back, and here is why. The others did. Mend the cause and run it again: it brings only what is missing |
+| `STARTED FRESH` | Started from its disks, without its memory, because you allowed it |
+| was here already | A machine of that name runs here. It was left alone |
+
+### The processor is a different one
+
+Memory can only go on where the processor has every feature the machine was shown. If not, Lifeboat refuses and names what is missing. You can start those machines from their disks instead, as after a power cut. What was only in memory is lost:
+
+```
+lifeboat restore --or-fresh
+```
+
+### Afterwards
+- Point your DNS records to the new server. Lifeboat prints which
+- Public ports keep their numbers
+- Make a new backup right away
+
+### Only some files
+
+Write a machine’s memory and disks out as files, on any Linux machine with the key:
+
+```
+lifeboat extract shop --to ./shop
+```
+
+## For AI agents
+
+Connect Claude, or any agent that speaks MCP, and ask about your backups in plain words.
+
+Lifeboat has an MCP server built in. The agent talks to it over your own SSH connection, so nothing new listens on your server. What the tools answer (names of machines and backups, sizes, times) goes to whoever runs your agent’s model, like anything else you show it.
+
+### Connect it
+
+First install Lifeboat with its settings in `/etc/lifeboat.env`. Then, on your own computer, for Claude Code:
+
+```
+claude mcp add lifeboat -- ssh root@your-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp'
+```
+
+For other agents, the same as a configuration file:
+
+```
+{
+  "mcpServers": {
+    "lifeboat": {
+      "command": "ssh",
+      "args": ["root@your-server", "set -a; . /etc/lifeboat.env; exec lifeboat mcp"]
+    }
+  }
+}
+```
+
+### Then ask
+- “Is my server safely backed up right now?”
+- “Back it up before I upgrade the database, and prove the backup.”
+- “Check that nothing in last night’s backup was changed.”
+
+### What the agent can do
+
+| Tool | What it does | Changes anything? |
+|---|---|---|
+| `list` | All backups, and whether each was proved | No |
+| `backup` | Backs up the whole server, or one `machine` | Adds a backup. Machines pause for a fraction of a second |
+| `prove` | Starts a cut-off copy of a `backup`, and removes it | Only the copies |
+| `verify` | Reads a `backup` back and finds damage | No |
+| `restore` | Brings a server or a machine back | Makes machines. Off unless you allow it |
+
+### What it cannot do
+
+No tool deletes a backup or a machine, shows the key, or runs a command of the agent’s choice. Restoring is off. To allow it, end the command with `lifeboat mcp --allow-restore`.
+
+This limits the tools, not the login. An agent that can use your SSH key in other ways can do whatever that key can. To hold it to Lifeboat, give it a key of its own, and start that key’s line in `authorized_keys` with:
+
+```
+restrict,command="set -a; . /etc/lifeboat.env; exec lifeboat mcp" ssh-ed25519 AAAA...
+```
+
+### If you are the agent
+- Call `list` first. A backup that was never proved is not yet known to work.
+- Before a risky change, call `backup`, then `prove`. Go on only if it is good.
+- Tell the person about `NOT GOOD`, `NOT RESTORED` and `STARTED FRESH` in those words, with the reason.
+- Ask the person before `restore`, and again before `or_fresh`: it gives up what was only in memory.
+
+The whole manual as plain text: llms.txt.
+
+## All commands
+
+Every command and setting. lifeboat help COMMAND says the same on your server.
+
+| Command | What it does |
+|---|---|
+| `lifeboat init` | Makes the store, and a key if there is none |
+| `lifeboat backup [MACHINE]` | Backs up all running machines at one moment, or one. `--keep-point` keeps the points in virtax too |
+| `lifeboat run --every 15m` | Backs up and proves, again and again. `--prove-every 1h`, `--no-proof`, `--on-trouble COMMAND` |
+| `lifeboat prove [BACKUP]` | Starts a backup, cut off, looks, and removes it |
+| `lifeboat list` | All backups, and which were proved |
+| `lifeboat verify [BACKUP]` | Reads one backup, or all, and finds what is missing or changed |
+| `lifeboat restore [BACKUP]` | Brings a server or a machine back. `--name NEW`, `--or-fresh` |
+| `lifeboat extract BACKUP --to FOLDER` | Writes memory, disks and state as files |
+| `lifeboat mcp` | Lets an AI agent list, back up, prove and verify. `--allow-restore` |
+
+### Naming a backup
+
+`BACKUP` is a name from `lifeboat list`, or a machine’s name for its newest one. Without it, `prove` and `restore` take the newest backup of the whole server.
+
+### Settings
+
+| Variable | What it is |
+|---|---|
+| `LIFEBOAT_STORE` | Where backups go: a folder or `s3://bucket/folder`. Also `--store` |
+| `LIFEBOAT_KEY` | The key file. Also `--key` |
+| `AWS_ACCESS_KEY_ID` `AWS_SECRET_ACCESS_KEY` `AWS_REGION` `AWS_ENDPOINT_URL` | Only for a bucket |
+| `VIRTAX_API` `VIRTAX_API_KEY` | How `vx` reaches your cluster |
+
+### Restoring without the internet
+
+A restore needs a small helper machine that writes the disks, and downloads its image. Make its disk beforehand and nothing is downloaded:
+
+```
+vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper
+```
+
+## Limits and safety
+
+What Lifeboat does not do, and what it protects you from.
+
+### What can be lost
+- Everything since the newest backup.
+- Memory, if the new server’s processor lacks a feature the machine was shown. Lifeboat finds this out while restoring, not before.
+- Connections from outside, such as a visitor’s. Those between the machines stay open.
+
+### What is not backed up
+- Stopped machines, and disks that no machine has
+- SSH gateways, DNS zones, stores of secrets, registry credentials, and certificates you brought yourself
+
+A backup lists what it leaves out.
+
+### What is not restored
+
+Machines with secrets from virtax’s stores, guest services or an EVPN network. A backup warns you of it.
+
+### What is not tested
+- Other virtax versions than 0.1.23, and clusters of several servers
+- Machines with more than 10 GB of memory
+- Machines not started from container images
+
+### Room
+
+The store grows with every backup, and Lifeboat has no command that removes old ones. virtax’s pool grows too: see how fast. Give each server its own folder in the bucket.
+
+### How backups are protected
+- Encrypted before they leave the server, with XChaCha20-Poly1305
+- Every piece is bound to its store and its name. Changed, removed or swapped pieces are refused
+- Whoever can write to the store can still delete it. Use a bucket the server cannot delete from, or keep a second copy
+- On a new server, a store whose newest backups were removed looks like an older, sound one
+
+What our tests found and what was mended: What went wrong.

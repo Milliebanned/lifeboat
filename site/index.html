@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lifeboat: off-site backup for virtax</title>
+<meta name="description" content="Lose the whole server. Get every machine back on a new one, still running. Open-source off-site backup for virtax, for people and for AI agents.">
+<meta property="og:title" content="Servers die. Yours grows back."><meta property="og:description" content="Off-site backup for virtax: every machine back on a new server, still running."><meta property="og:image" content="https://milliebanned.github.io/lifeboat/assets/card.jpg"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg"><link rel="preload" as="image" href="assets/hero.webp"><link rel="stylesheet" href="assets/site.css">
+<style>
+.hero{position:relative;min-height:calc(100svh - 65px);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:center;gap:12px;padding-block:28px 40px}
+.hero h1{font-size:clamp(46px,min(5.9vw,11.5vh),100px);font-weight:700;text-transform:uppercase;line-height:.88;letter-spacing:-.055em;position:relative;z-index:2;white-space:nowrap}
+.hero h1 span{display:block;overflow-y:clip;overflow-x:visible;padding-block:.05em}.hero h1 i{display:block;font-style:normal;animation:up 1s cubic-bezier(.16,1,.3,1) backwards}.hero h1 span:nth-child(2) i{animation-delay:.09s}.hero h1 span:nth-child(3) i{animation-delay:.18s}.hero h1 span:nth-child(4) i{animation-delay:.27s}
+@keyframes up{from{transform:translateY(110%)}}@keyframes in{from{opacity:0;transform:translateY(16px)}}
+.for{font-weight:600;font-size:15px;margin-bottom:22px;display:flex;gap:10px;align-items:center}.for::before{content:"";width:9px;height:9px;background:var(--led);outline:1px solid var(--ink)}
+.lead{font-size:clamp(17px,1.35vw,20px);max-width:24.5em;margin:22px 0 24px;color:#2b312e}.row{display:flex;flex-wrap:wrap;gap:12px}
+.spec{display:flex;gap:18px;align-items:center;margin-top:28px;max-width:450px;border-top:1px solid var(--line);padding-top:18px}.spec canvas{width:190px;height:96px;border:1px solid var(--line);flex:none}.spec p{font-size:14px;line-height:1.4;color:var(--dim)}.spec b{color:var(--ink);font-size:17px}
+.ship{position:relative;margin-right:-3vw;margin-left:-7vw;animation:in 1.2s .1s backwards;will-change:transform}.float{animation:fl 8s ease-in-out infinite alternate;position:relative}@keyframes fl{to{transform:translateY(-18px) rotate(.6deg)}}.float img{width:100%}
+.shade{height:34px;margin:-8% 12% 0 22%;background:radial-gradient(closest-side,#0a0c0b38,transparent);animation:sh 8s ease-in-out infinite alternate}@keyframes sh{to{transform:scale(.9);opacity:.6}}
+.pin{position:absolute;width:11px;height:11px;border:1.5px solid var(--ink);background:var(--paper)}.pin::after{content:"";position:absolute;inset:2px;background:var(--ink)}.pin s{position:absolute;background:var(--ink);height:1.2px;width:var(--l);left:9px;top:4px;transform-origin:0 50%;rotate:var(--a);animation:ln .7s .9s backwards}@keyframes ln{from{scale:0 1}}.pin p{position:absolute;left:var(--x);top:var(--y);width:168px;font-size:13.5px;line-height:1.3;color:var(--dim)}.pin b{display:block;color:var(--ink);font-size:15px}
+/* the deletion */
+.night{background:var(--night);color:#eef3f0;height:460vh;position:relative}.stage{position:sticky;top:0;height:100vh;overflow:hidden}.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.clock{position:absolute;left:max(20px,4vw);top:88px;font-stretch:125%;font-weight:640;font-size:clamp(40px,7vw,104px);letter-spacing:-.05em;font-variant-numeric:tabular-nums;line-height:1}.clock small{display:block;font:500 14px/1.5 var(--sans);letter-spacing:0;color:#a7b3ad;margin-top:8px}
+.say{position:absolute;left:max(20px,4vw);bottom:max(48px,8vh);max-width:min(640px,86vw)}.say div{position:absolute;bottom:0;left:0;width:min(640px,86vw);opacity:0;transform:translateY(26px);transition:.55s cubic-bezier(.16,1,.3,1)}.say div.on{opacity:1;transform:none}.say h2{font-size:clamp(30px,4.6vw,64px)}.say p{margin-top:14px;color:#c0cbc5;font-size:18px;max-width:34em}
+.bar{position:absolute;left:0;bottom:0;height:4px;width:100%;background:var(--flower);transform-origin:0 0;scale:0 1}
+/* stacked sheets */
+.sheets{padding-block:clamp(70px,9vw,140px) 90px}.sheets>h2{margin-bottom:48px;max-width:13em}
+.sheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(24px,5vw,80px);padding:clamp(24px,4vw,60px);min-height:min(70vh,600px);align-items:center;margin-bottom:22px;transform-origin:50% 0}
+.sheet h3{font-size:clamp(34px,4.4vw,62px);line-height:.95;letter-spacing:-.045em}.sheet p{margin-top:20px;font-size:19px;max-width:29em}.sheet a{font-weight:600}.sheet .t{background:var(--night);color:#dfe7e3;padding:22px;overflow-x:auto;font:13.5px/1.75 var(--mono);white-space:pre-wrap;margin:0}.t b{color:var(--led);font-weight:500}.t i{color:#8d9a94;font-style:normal}
+.s1{background:#dfe6df}.s2{background:var(--blue);color:#fff}.s3{background:var(--flower);color:#160500}
+@media(min-width:900px) and (min-height:680px){.sheet{position:sticky;top:88px}}
+/* proof */
+.proof{padding-block:clamp(50px,7vw,110px)}.ph{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:32px;align-items:end;margin-bottom:34px}.ph h2 b{font-variant-numeric:tabular-nums;font-weight:inherit}.ph p{color:var(--dim);font-size:18px}
+#dots{width:100%;height:auto;display:block;touch-action:pan-y;cursor:crosshair}.tip{min-height:46px;margin-top:14px;font-size:16px;color:var(--dim)}.tip b{color:var(--ink)}
+.nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1.5px solid var(--ink);margin-top:36px}.nums div{padding:22px 18px 0 0}.nums b{display:block;font-stretch:125%;font-weight:640;font-size:clamp(28px,3.6vw,52px);letter-spacing:-.05em;line-height:1}.nums span{display:block;margin-top:10px;font-size:15px;color:var(--dim);max-width:17em}
+/* two doors */
+.doors{display:flex;min-height:660px}.door{flex:1;padding:clamp(40px,6vw,90px) max(20px,4vw);transition:flex .7s cubic-bezier(.16,1,.3,1);display:flex;flex-direction:column;align-items:flex-start;gap:22px}.door h2{font-size:clamp(38px,4.6vw,70px)}.door p{font-size:18px;max-width:30em}.door .b{margin-top:auto}
+.hum{background:#dfe6df}.bot{background:var(--night);color:#eef3f0}.bot .b{border-color:#eef3f0;color:#eef3f0}.bot .b:hover{background:#eef3f0;color:var(--night)}.door .cmd{width:100%}.hum .cmd+.cmd{margin-top:-14px}
+.chat{width:100%;max-width:620px;display:grid;gap:10px;font-size:16px;line-height:1.45}.chat>*{padding:13px 16px;background:#141a18}.chat .me{background:var(--led);color:#03231b;justify-self:end;max-width:88%;font-weight:520}.chat code{font-size:13px;color:var(--led);background:none;border:1px solid #26302c}
+@media(hover:hover) and (min-width:1000px){.door:hover{flex:1.35}}
+/* limits + end */
+.lim{padding-block:clamp(60px,8vw,120px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:40px}.lim h2{font-size:clamp(32px,4vw,58px)}.lim ul{list-style:none;margin:0;padding:0}.lim li{padding:18px 0;border-top:1px solid var(--line);font-size:17px;color:var(--dim)}.lim li b{color:var(--ink)}
+.end{background:var(--flower);color:#160500;overflow:hidden;position:relative}.end .w{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:center;gap:20px;padding-block:clamp(56px,8vw,120px)}.end h2{font-size:clamp(52px,9vw,140px);text-transform:uppercase;font-weight:700;letter-spacing:-.06em;line-height:.86}.end .cmd{margin:34px 0 18px;max-width:620px}.end p{font-size:18px;max-width:31em}.end img{width:125%;max-width:none}
+footer{background:var(--night);color:#a7b3ad;padding-block:34px;font-size:15px}footer .w{display:flex;flex-wrap:wrap;gap:12px 30px}footer a{padding:6px 0;color:#eef3f0;text-decoration:none}footer a:hover{color:var(--led)}footer span{margin-right:auto}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr);padding-top:36px}.hero h1{font-size:clamp(40px,13.2vw,96px)}.ship{margin:0 -5vw}.pin,.spec{display:none}.sheet,.ph,.lim,.end .w{grid-template-columns:minmax(0,1fr)}.nums{grid-template-columns:repeat(2,minmax(0,1fr))}.doors{flex-direction:column}.door .b{margin-top:10px}.end img{width:112%}.spec canvas{width:150px;height:84px}.clock{top:80px}}
+@media(prefers-reduced-motion:reduce){.night{height:auto}.stage{position:relative;height:auto;padding:90px max(20px,4vw)}.stage canvas,.bar{display:none}.clock,.say,.say div{position:static;opacity:1;transform:none;margin-bottom:34px}}
+</style></head><body>
+<nav><div class="w"><a class="logo" href="./"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20l-3.4 7H5.4z" fill="#0a0c0b"/><path d="M12 11V5" stroke="#0a0c0b" stroke-width="1.6"/><circle cx="12" cy="4.4" r="2.9" fill="#e8401c"/></svg>Lifeboat</a><a href="#story">The deletion</a><a href="#proof">Proof</a><a href="docs/agents.html">For AI agents</a><a class="keep" href="docs/">Docs</a><a class="keep" href="https://github.com/Milliebanned/lifeboat">GitHub</a></div></nav>
+<main>
+<header class="w hero"><div>
+<p class="for">Off-site backup for virtax servers</p>
+<h1><span><i>Servers</i></span><span><i>die. Yours</i></span><span><i>grows</i></span><span><i>back.</i></span></h1>
+<p class="lead">Lose the whole server, and get every machine back on a new one, still running. For people who host machines on virtax, and for the AI agents that look after them.</p>
+<div class="row"><a class="b k" href="#save">Save your server <span aria-hidden="true">→</span></a><a class="b" href="docs/">Read the docs</a></div>
+<div class="spec"><canvas id="land" role="img" aria-label="A landscape made of the restore times of 1,020 tests"></canvas><p><b>1,020 of 1,020 came back</b><br>Each line is one test server, each point a restore. The higher, the longer it took.</p></div>
+</div>
+<div class="ship" id="ship"><div class="float"><img src="assets/hero.webp" width="1600" height="1082" alt="A floating rack server with its lid slid open, overgrown with moss, ferns and two orange flowers">
+<div class="pin" style="left:44.5%;top:9%;--l:120px;--a:-14deg"><s></s><p style="--x:134px;--y:-46px"><b>Still running</b>Same memory, same programs, same addresses.</p></div>
+<div class="pin" style="left:67%;top:52%;--l:110px;--a:-52deg"><s></s><p style="--x:82px;--y:-128px"><b>Memory</b>All machines copied at one moment.</p></div>
+<div class="pin" style="left:44%;top:87%;--l:64px;--a:128deg"><s></s><p style="--x:-120px;--y:58px"><b>Disks</b>Encrypted before they leave.</p></div>
+</div><div class="shade"></div></div></header>
+
+<section class="night" id="story"><div class="stage"><canvas id="film" role="img" aria-label="The server comes apart in the dark and puts itself together again"></canvas>
+<div class="clock"><span id="clock">21:01:00</span><small>28 December 2026, UTC. Taken from the log.</small></div>
+<div class="say"><div class="on"><h2>A shop is taking orders in Frankfurt.</h2><p>A website, an app and a database. Lifeboat has just sent its last backup to a bucket somewhere else.</p></div>
+<div><h2>Then we deleted the server. For good.</h2><p>Not switched off. Destroyed at the provider, disks and all.</p></div>
+<div><h2>One command, on another server.</h2><p><code>lifeboat restore</code> reads the backup, checks every piece of it, and gives each machine its memory back.</p></div>
+<div><h2>42 seconds. The shop goes on.</h2><p>305,903 orders and none missing. The app never noticed that its database had moved. Orders from the 54 seconds after the last backup are gone. <a href="https://github.com/Milliebanned/lifeboat/blob/main/proof/real-server-deleted-2026-12-28.log">Read the log</a></p></div></div><div class="bar" id="bar"></div></div></section>
+
+<section class="w sheets"><h2>A backup you have never started is a guess.</h2>
+<article class="sheet s1"><div><h3>It copies everything at once.</h3><p>All machines pause together for about a quarter of a second. Memory, disks and processor state are copied, encrypted, and sent to your own bucket or folder. Only what changed is sent again.</p></div><pre class="t"><i># lifeboat backup</i>
+db is stored: 112.7 MB read, <b>15.8 MB stored</b>
+app is stored: 20.5 MB read, <b>0.7 MB stored</b>
+web is stored: 15.0 MB read, <b>0.2 MB stored</b>
+the server is backed up in 8.9 s: 3 machines,
+1 public ports, 1 host names; the machines
+were paused for <b>0.59 s</b></pre></article>
+<article class="sheet s2"><div><h3>It starts the copy to see if it lives.</h3><p>Lifeboat brings the backup up beside your real machines, cut off from them and from the internet, looks whether it goes on, and removes it. You learn today that a backup is bad, not on the worst day.</p></div><pre class="t"><i># every 15 minutes, and tell me if anything is wrong</i>
+lifeboat run --every 15m \
+  --on-trouble 'echo "$LIFEBOAT_TROUBLE" | mail you@example.com'
+
+<i>20 minutes of this, a backup every 30 s:</i>
+<b>42 of 42 proved good</b></pre></article>
+<article class="sheet s3"><div><h3>It gives you the server, not the files.</h3><p>Programs go on in the middle of what they were doing. Connections between machines stay open. Whatever cannot come back is named, with the reason. It never pretends.</p></div><pre class="t"><i># lifeboat restore</i>
+db, at 10.150.9.10
+app, at 10.150.9.11
+web, at 10.150.9.12
+tcp port 30080 to web:80
+<b>the whole server runs again after 37.7 s</b></pre></article></section>
+
+<section class="w proof" id="proof"><div class="ph"><h2>Wiped <b>1,020</b> times. Came back <b id="count">1,020</b> times.</h2><p>Every square is one real test on GitHub’s public servers: set up, back up, wipe, restore, count the orders. Darker took longer. Point at one.</p></div>
+<canvas id="dots" role="img" aria-label="1,020 squares, one for each restore, all successful"></canvas><p class="tip" id="tip">4,118,889 orders counted after the restores, <b>0 missing</b>. <a href="https://github.com/Milliebanned/lifeboat/blob/main/proof/github-same-server-2026-12-28.jsonl">All results, one line each</a></p>
+<div class="nums"><div><b>14.4 s</b><span>to bring a server back, in the middle. The slowest took 26.5 s.</span></div><div><b>0.25 s</b><span>the machines stand still for a backup, in the middle. At most 0.93 s.</span></div><div><b>0</b><span>errors on the app’s one connection to its database.</span></div><div><b>2,736</b><span>ways a stored backup was changed or damaged. Each that mattered was refused.</span></div></div></section>
+
+<section class="doors" id="who"><div class="door hum"><h2>For humans</h2><p>One program, no account, your own storage. Install it, make a key, and back up. Three lines.</p>
+<div class="cmd"><code>curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh</code><button>Copy</button></div><div class="cmd"><code>lifeboat init</code><button>Copy</button></div><div class="cmd"><code>lifeboat backup</code><button>Copy</button></div>
+<a class="b" href="docs/install.html">Install it step by step <span aria-hidden="true">→</span></a></div>
+<div class="door bot"><h2>For AI agents</h2><p>Connect Claude, or any agent that speaks MCP, and ask in plain words. It can list, back up, prove and check. None of its tools deletes anything or shows your key, and it restores only if you allow it.</p>
+<div class="chat"><div class="me">Is my server safely backed up right now? If the newest backup was never proved, prove it.</div><code>lifeboat: list</code><div>The newest whole-server backup has never been proved. I’ll prove it now.</div><code>lifeboat: prove</code><div>A cut-off copy of the db, app and web machines all started and ran, and the copy was removed again. The server is safely backed up as of that snapshot.</div></div><p style="font-size:14px;color:#a7b3ad">From a real session with Claude on our test server, shortened.</p>
+<a class="b" href="docs/agents.html">Connect your agent <span aria-hidden="true">→</span></a></div></section>
+
+<section class="w lim"><h2>What it does not do</h2><ul><li><b>It does not save the last seconds.</b> What happened after the newest backup is lost. If all you have is one Postgres database, a tool that sends its log loses less.</li><li><b>Memory needs a matching processor.</b> The same model is the safe choice. Elsewhere Lifeboat refuses and says why, or starts the machine from its disks if you tell it to.</li><li><b>Frequent backups fill virtax’s pool.</b> A busy disk backed up every minute takes about 3.8 GiB an hour. Lifeboat looks first, and stops before anything is paused.</li><li><b>One server.</b> A virtax cluster of several servers is not tested. <a href="docs/limits.html">All limits</a></li></ul></section>
+
+<section class="end" id="save"><div class="w"><div><h2>Save your server.</h2><div class="cmd"><code>curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh</code><button>Copy</button></div><p>Needs virtax 0.1.23 on x86-64 Linux, and root. Free and open source. The key stays with you: keep a copy away from the server.</p></div><img src="assets/hero.webp" alt="" loading="lazy" width="1600" height="1082"></div></section>
+</main><footer><div class="w"><span>Lifeboat, Apache-2.0</span><a href="docs/">Docs</a><a href="docs/agents.html">For AI agents</a><a href="llms.txt">llms.txt</a><a href="https://github.com/Milliebanned/lifeboat">GitHub</a><a href="https://virtax.dev">virtax</a></div></footer>
+<script src="assets/rounds.js"></script><script src="assets/site.js"></script><script src="assets/home.js"></script></body></html>

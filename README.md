@@ -40,6 +40,16 @@ Every number links to the raw results, and the tests can be run again by anyone 
 
 virtax's points and disk copies are fast, but they stay in the same pool: lose the pool and they are gone. A backup program inside each machine copies files, not running programs, and has to be set up in every machine. A database's own backup saves that database, not the rest of the server. Lifeboat works from outside, needs nothing in the machine, treats every program alike, and keeps what the programs had in memory. It is free. It costs you storage for the backups, and a key you must keep safe.
 
+## For AI agents
+
+`lifeboat mcp` lets an AI agent look after the backups, over the [Model Context Protocol](https://modelcontextprotocol.io) and your own SSH connection. With the settings in `/etc/lifeboat.env` on the server, this connects Claude Code:
+
+```bash
+claude mcp add lifeboat -- ssh root@your-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp'
+```
+
+Then ask: *"Is my server safely backed up right now? If the newest backup was never proved, prove it."* The tools are `list`, `backup`, `prove` and `verify`. None of them deletes anything, shows the key, or runs a command of the agent's choice. `restore` is only there when you start it with `--allow-restore`. This limits the tools, not the SSH login: give the agent a key of its own that can start nothing else, as [the manual](site/llms.txt) shows.
+
 ## How it works
 
 1. **Capture.** Lifeboat pauses all machines together for about a quarter of a second, asks virtax for a point of each, and lets them go on. So the copy is of one moment: what one machine has sent, the other has received. (One machine alone is not even paused by Lifeboat.)
@@ -310,7 +320,7 @@ Ferry showed before us that a machine can go on in another virtax cluster with i
 ## Tests and code
 
 ```bash
-cargo test                          # 52 tests on Linux, about a minute
+cargo test                          # 55 tests on Linux, about a minute
 cargo test --release -- --ignored   # exchanges every object for every other one
 ```
 
@@ -326,6 +336,7 @@ cargo test --release -- --ignored   # exchanges every object for every other one
 | `src/restore.rs` | Makes the machine again, and removes everything if that fails |
 | `src/handover.rs` | Stands between virtax and its monitors for the one machine |
 | `src/prove.rs` | Starts copies of a backup, cut off, looks at them and removes them |
+| `src/mcp.rs` | What an AI agent can ask for |
 | `src/region.rs` | Writes memory through virtax's host module; the only unsafe code |
 | `src/virtax.rs` | What virtax says belongs to a machine, and in which order |
 | `tests/attacks.rs` | Damage, loss, exchange and wrong order |
