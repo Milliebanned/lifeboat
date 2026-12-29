@@ -1,0 +1,46 @@
+Backups while virtax merges the memory of the machines, on two of GitHub's servers, by proof/rounds/merges.sh.
+Run: https://github.com/Milliebanned/lifeboat/actions/runs/52607065026
+
+== virtax 0.1.23
+-- Lifeboat 0.4.1
+the server is backed up in 17.5 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.14 s
+the server is backed up in 12.6 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 17.4 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 6.10 s
+the server is backed up in 12.0 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 15.3 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 12.3 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+6 of 6 backups, 4 merges meanwhile, paused for 6.1 s at most
+-- the version after it, 0.4.2
+the server is backed up in 15.8 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.13 s
+the server is backed up in 9.3 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 17.5 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.10 s
+the server is backed up in 11.7 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.10 s
+the server is backed up in 18.2 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 12.3 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 18.5 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.13 s
+the server is backed up in 12.3 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 18.6 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 12.6 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.14 s
+10 of 10 backups, 8 merges meanwhile, paused for 0.14 s at most
+
+== virtax 0.1.26
+-- Lifeboat 0.4.1
+the server is backed up in 17.0 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 12.2 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.13 s
+the server is backed up in 12.1 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.20 s
+the server is backed up in 12.0 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 10.2 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.21 s
+the server is backed up in 12.0 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+6 of 6 backups, 4 merges meanwhile, paused for 0.21 s at most
+-- the version after it, 0.4.2
+the server is backed up in 15.2 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.10 s
+the server is backed up in 8.6 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 8.6 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 12.0 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 8.5 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 11.9 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 8.5 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 12.1 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+the server is backed up in 8.4 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.12 s
+the server is backed up in 8.6 s: 2 machines, 0 public ports, 0 host names; the machines were paused for 0.11 s
+10 of 10 backups, 8 merges meanwhile, paused for 0.12 s at most
