@@ -47,24 +47,25 @@ sudo tee -a /root/.ssh/authorized_keys < ~/.ssh/agent.pub > /dev/null
 sudo /usr/sbin/sshd -f /dev/null -p 2223 -h ~/virtax-one/host -o ListenAddress=127.0.0.1 -o AuthenticationMethods=publickey
 echo "[127.0.0.1]:2223 $(cat ~/virtax-one/host.pub)" >> ~/.ssh/known_hosts
 printf 'Host your-server new-server\n HostName 127.0.0.1\n Port 2223\n IdentityFile ~/.ssh/agent\n IdentitiesOnly yes\n BatchMode yes\n' >> ~/.ssh/config
-agent() { eval "args=($(block "$1" | sed 's/.* -- //'))"; "$here/readme.py" --agent "${args[@]}"; }
+words() { eval "args=($(block "$1" | sed 's/.* -- //'))"; }
+agent() { words "$1"; "$here/readme.py" --agent "${args[@]}"; }
 printf '%s\n' list backup prove 'verify {"backup":"counter"}' list | agent 'claude mcp add lifeboat ' | tee agent.log
 grep -qx 'tools: backup list prove verify' agent.log; grep -q 'good  counter' agent.log
-"$here/readme.py" '"mcpServers"' | jq -e --args '.mcpServers.lifeboat | [.command] + .args == $ARGS.positional' "${args[@]}"
+words 'claude mcp add lifeboat '; "$here/readme.py" '"mcpServers"' | jq -e --args '.mcpServers.lifeboat | [.command] + .args == $ARGS.positional' "${args[@]}"
 
 say "The same in Claude Code itself"
 npm install --silent --prefix claude @anthropic-ai/claude-code; PATH="$PWD/claude/node_modules/.bin:$PATH"
 eval "$(block 'claude mcp add lifeboat ')"; claude mcp list | tee claude.log; grep -q 'lifeboat.*Connected' claude.log
 
 say "The server is lost, and the agent brings it back"
-before=$(count); . "$here/common.sh"; cd - > /dev/null; wipe; none machine; none disk; none network
+before=$(count); . "$here/common.sh"; cd - > /dev/null; set +e; wipe; set -e; none machine; none disk; none network
 printf '%s\n' list restore | agent 'claude mcp add lifeboat-new' | tee restored.log
 grep -qx 'tools: backup list prove restore verify' restored.log; grep -q 'the whole server runs again' restored.log
 newest=$(count); echo "it counted to $before before the loss, and to $newest now"; [ "$newest" -gt 5 ]
 
 say "An agent whose key is held to Lifeboat"
 "$here/readme.py" 'restrict,command=' | sed "s|ssh-ed25519 AAAA.*|$(cat ~/.ssh/agent.pub)|" | sudo tee /root/.ssh/authorized_keys > /dev/null
-printf '%s\n' list | "$here/readme.py" --agent ssh your-server 'cat /etc/lifeboat.env' | tee held.log
+printf '%s\n' list | "$here/readme.py" --agent ssh root@your-server 'cat /etc/lifeboat.env' | tee held.log
 grep -qx 'tools: backup list prove verify' held.log; ! grep -q AWS_ held.log
 
 say "Everything the README says to run has run"
