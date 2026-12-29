@@ -8,7 +8,7 @@ block() { "$here/readme.py" "$1" | sed "s|203.0.113.10|$address|; s|^VIRTAX_API=
 load=$(block 'chmod 600 /etc/lifeboat.env' | grep '^set -a')
 root() { sudo env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash -euo pipefail -c "cd; $1"; }
 none() { [ "$(vx "$1" list --json | jq ".$1s|length")" = 0 ] || { vx "$1" list; echo "a $1 was left"; exit 1; }; }
-count() { root "$load"'; vx machine exec $(vx machine list --json | jq -r ".machines[]|select(.name==\"counter\").id") -- cat /count'; }
+count() { vx machine exec "$(vx machine list --json | jq -r '.machines[]|select(.name=="counter").id')" -- cat /count; }
 
 say "vx and Lifeboat, as the README installs them"
 connect=$(block 'install-vx.sh')
