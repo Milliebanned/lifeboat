@@ -35,9 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: cargo fmt && git diff > /tmp/format.patch; git diff --stat --exit-code
-      - if: always()
+      - if: "!cancelled()"
         run: cargo clippy --all-targets --locked -- -D warnings
-      - if: always()
+      - if: "!cancelled()"
         run: cargo install --quiet --locked cargo-audit && cargo audit
       - uses: actions/upload-artifact@v4
         if: always()

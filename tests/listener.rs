@@ -16,7 +16,7 @@ fn scene(folder: &Path, worker: &str) -> (Child, UnixListener, Child, Pid) {
     let monitor = Command::new("sleep").arg("60").spawn().unwrap();
     let front = UnixListener::bind(folder.join("front")).unwrap();
     let stand = listen_apart(Path::new(env!("CARGO_BIN_EXE_lifeboat")), &front, monitor.id() as i32, worker).unwrap();
-    let named = socket_peercred(&UnixStream::connect(folder.join("front")).unwrap()).unwrap().pid;
+    let named = socket_peercred(UnixStream::connect(folder.join("front")).unwrap()).unwrap().pid;
     assert_eq!(named.as_raw_nonzero().get() as u32, stand.id(), "the socket names the process apart, and not this one");
     (monitor, front, stand, named)
 }
