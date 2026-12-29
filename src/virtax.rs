@@ -271,12 +271,13 @@ impl Virtax {
     }
 
     /// Captures all machines of this server at one moment: they are paused together, captured, and go on together. So
-    /// what one machine has sent to another is in the memory of both, and their connections are whole.
+    /// what one machine has sent to another is in the memory of both, and their connections are whole. `lately` names the
+    /// machines that were backed up a moment ago.
     ///
     /// # Errors
     ///
     /// When there is no machine to capture, or one of them cannot be captured.
-    pub fn capture_all(&self, pool: &Path, lately: bool) -> Result<Moment> {
+    pub fn capture_all(&self, pool: &Path, lately: &[String]) -> Result<Moment> {
         let all = vx(&["machine", "list", "--json"])?;
         let (mut machines, mut off, mut left_out) = (Vec::new(), Vec::new(), Vec::new());
         for machine in listed(&all) {
@@ -315,8 +316,10 @@ impl Virtax {
         }
         // Virtax stores a capture faster the less was written since the one before, and a machine that is paused waits for
         // part of that. The first of these stores most of it, the second what was written during the first. Right after
-        // another backup there is little anyway, and each capture takes room in the pool.
-        let before = if lately { 0 } else { 2 };
+        // another backup of the same machines there is little anyway, and each capture takes room in the pool. A machine that
+        // was restored since is another one: all of its memory was just written.
+        let known = |machine: &&Value| machine["id"].as_str().is_some_and(|id| lately.iter().any(|it| it == id));
+        let before = if machines.iter().all(known) { 0 } else { 2 };
         let disks = machines.iter().flat_map(|machine| machine["shape"]["devices"].as_array().into_iter().flatten());
         let disks = disks.filter(|device| device["disk"].is_string()).count();
         let more = room(&vx(&["cluster", "pool", "--json"])?, disks, u64::try_from(before)? + 1)?;

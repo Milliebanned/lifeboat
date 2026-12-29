@@ -31,4 +31,6 @@ A=$(id app); X $A -- touch /ram/finish; sleep 1.5; fin=$(X $A -- cat /ram/held);
 # The archive is switched on now: for the second time in its life, after all those rounds, and with the files it had.
 K=$(id archive); vx machine start --wait $K >/dev/null; for i in $(seq 1 40); do n=$(X $K -- cat /data/starts | wc -l); [ "$n" -gt 0 ] && break; sleep 0.5; done
 files=false; [ -s archive.sum ] && [ "$(X $K -- sha256sum /data/files)" = "$(cat archive.sum)" ] && files=true
-jq -cn --argjson files $files --argjson starts "${n:-0}" --argjson r $RUNNER --argjson ok $ok --arg o "$(newest)" --arg mb "$(sudo du -sm backups | cut -f1)" '{runner:$r, purchase_open_since_before_round_1_finished:$ok, orders_in_all:($o|tonumber? // null), store_mb:($mb|tonumber), switched_off_machine:{started_in_all:$starts, files_are_the_same:$files}}' | tee $OUT/end-$RUNNER.json
+# The same machines backed up six times, seconds apart: how long do they stand still when little was written in between?
+row=$(for i in 1 2 3 4 5 6; do L backup 2>&1 | grep -oE 'paused for [0-9.]+' | cut -d' ' -f3; sleep 5; done | jq -cs .)
+jq -cn --argjson row "${row:-[]}" --argjson files $files --argjson starts "${n:-0}" --argjson r $RUNNER --argjson ok $ok --arg o "$(newest)" --arg mb "$(sudo du -sm backups | cut -f1)" '{runner:$r, purchase_open_since_before_round_1_finished:$ok, orders_in_all:($o|tonumber? // null), store_mb:($mb|tonumber), switched_off_machine:{started_in_all:$starts, files_are_the_same:$files}, paused_seconds_in_backups_right_after_one_another:$row}' | tee $OUT/end-$RUNNER.json

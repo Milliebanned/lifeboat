@@ -240,16 +240,19 @@ fn put(store: &Store, pool: &Pool, wanted: lifeboat::backup::Wanted, taken: u64,
     Ok(backup.name)
 }
 
-/// So soon after a backup, the machines have written little that is not stored yet.
+/// So soon after a backup, the same machines have written little that is not stored yet.
 const LATELY: Duration = Duration::from_secs(60);
 /// It is said when no more backups than this fit.
 const FEW: u64 = 500;
 
 fn back_up_all(store: &Store, virtax: &Virtax, pool: &Path, keep: bool, key: &Path) -> Result<()> {
     let since = Instant::now();
-    // Written at the end of every backup.
-    let last = std::fs::metadata(remembered(key)).and_then(|it| it.modified()).ok().and_then(|it| it.elapsed().ok());
-    let moment = virtax.capture_all(pool, last.is_some_and(|ago| ago < LATELY))?;
+    // Only saves time and room, so whatever cannot be read here is no trouble.
+    let before = last(store, key).1.and_then(|name| Server::open(store, &name).ok());
+    let lately = before.filter(|it| SystemTime::now().duration_since(SystemTime::UNIX_EPOCH + Duration::from_secs(it.taken)).is_ok_and(|ago| ago < LATELY));
+    let lately = lately.and_then(|it| it.backups(store).ok()).unwrap_or_default();
+    let lately: Vec<_> = lately.into_iter().map(|it| it.machine).collect();
+    let moment = virtax.capture_all(pool, &lately)?;
     let taken = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
     let (outside, others) = Outside::read()?;
     let (mut names, mut off) = (Vec::new(), 0);
