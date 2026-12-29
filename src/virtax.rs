@@ -313,14 +313,16 @@ impl Virtax {
             ensure!(!off.is_empty(), "no machine here could be backed up: {left_out:?}");
             return Ok(Moment { machines: Vec::new(), off, left_out, pool, held_still: Duration::ZERO, more: u64::MAX });
         }
+        // Virtax stores a capture faster the less was written since the one before, and a machine that is paused waits for
+        // part of that. The first of these stores most of it, the second what was written during the first. Right after
+        // another backup there is little anyway, and each capture takes room in the pool.
+        let before = if lately { 0 } else { 2 };
         let disks = machines.iter().flat_map(|machine| machine["shape"]["devices"].as_array().into_iter().flatten());
         let disks = disks.filter(|device| device["disk"].is_string()).count();
-        let more = room(&vx(&["cluster", "pool", "--json"])?, disks, if lately { 1 } else { 2 })?;
+        let more = room(&vx(&["cluster", "pool", "--json"])?, disks, u64::try_from(before)? + 1)?;
         ensure!(more > 0, "virtax's pool is nearly full, so nothing was paused and nothing is backed up: each backup keeps at least \
             64 MiB of it for every disk that was written to. Free some of it (README, \"What it costs\")");
-        // Most of what the machines wrote is stored before they are paused: virtax then has little left to do. Right after
-        // another backup there is little anyway.
-        if !lately {
+        for _ in 0..before {
             for begun in together(&machines, |machine| self.begin(machine))? {
                 begun.wait(PATIENCE)?;
             }

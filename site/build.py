@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/Milliebanned/lifeboat/main/examples
 systemctl enable --now lifeboat
 ''')}<p>It backs up every 15 minutes. Change that in the file’s <code>ExecStart</code> line.</p>
 <h2>How often is sensible</h2><p>What happened since the newest backup is what you can lose. But each backup also takes room in virtax’s own pool, and gets it back only when the server is restored:</p>
-{table(["A busy disk, backed up every", "Takes from virtax’s pool"], ["15 min", "6 GiB a day, up to 12"], ["1 min", "3.8 GiB an hour"], ["5 s", "45 GiB an hour"])}
+{table(["A busy disk, backed up every", "Takes from virtax’s pool"], ["15 min", "6 GiB a day, up to 18"], ["1 min", "3.8 GiB an hour"], ["5 s", "45 GiB an hour"])}
 <p>Lifeboat says when fewer than 500 more backups fit. When none fits, it stops before it pauses anything.</p><p>To back up more often than a proof takes, prove less often: <code>lifeboat run --every 1m --prove-every 1h</code>.</p>
 <h2>Add your own check</h2><p>Lifeboat sees that a machine goes on. Whether your program is well, you know best. Give the machine a command; it is run in the copy, never in the real machine, and has 30 seconds to succeed:</p>{code('vx machine update db --label "lifeboat.check=pg_isready -U postgres"')}
 """),

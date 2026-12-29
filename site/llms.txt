@@ -139,7 +139,7 @@ What happened since the newest backup is what you can lose. But each backup also
 
 | A busy disk, backed up every | Takes from virtax’s pool |
 |---|---|
-| 15 min | 6 GiB a day, up to 12 |
+| 15 min | 6 GiB a day, up to 18 |
 | 1 min | 3.8 GiB an hour |
 | 5 s | 45 GiB an hour |
 

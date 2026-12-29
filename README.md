@@ -48,7 +48,7 @@ Lifeboat works beside the cluster, today, without a change to virtax. It carries
 
 - **What it does with virtax.** It captures every machine of a server at one moment with virtax's points, reads the frozen layers from virtax's storage pool, and later gives a new virtax machine the memory, disks and processor state of the old one, through virtax's own monitor and host module. virtax itself is not changed. [More](#how-it-uses-virtax)
 - **What is hard.** One moment for all machines, so that open connections between them survive. The right order of layers, which their names do not tell. Handing memory to a machine in the instant virtax starts it, without ever standing in the way of machines that run. And leaving nothing half-done when it is killed at any point.
-- **How it is built.** One Rust program. 56 tests and one longer one, which together change a stored backup in 2,736 ways. Every fault that our tests found is [written down](#what-went-wrong-and-what-was-done), with what was done. [Files](#tests-and-code)
+- **How it is built.** One Rust program. 60 tests and one longer one, which together change a stored backup in 2,736 ways. Every fault that our tests found is [written down](#what-went-wrong-and-what-was-done), with what was done. [Files](#tests-and-code)
 
 ## Who it is for
 
@@ -391,7 +391,7 @@ Storage for the backups, and room in virtax's own pool. Every backup leaves each
 |---|---|
 | 5 s | 45 GiB an hour |
 | 1 min | 3.8 GiB an hour |
-| 15 min | 6 GiB a day (up to 12, as machines are then captured twice) |
+| 15 min | 6 GiB a day (up to 18, as machines are then captured three times) |
 
 Lifeboat looks before each backup. When fewer than 500 more fit it says how many, and when none fits it refuses **before it pauses anything**, and the machines run on. To get the room back, let the server come back from its backup once: removing the test shop and restoring it took the pool from 46.5 GB to 3.4 GB in use.
 
@@ -543,7 +543,7 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 ## How it uses virtax
 
 - **Points** give memory, disks and processor state of one moment, while the machine runs on.
-- **Points of paused machines.** virtax can capture a machine that is paused, so all of them can be captured in one state. Lifeboat captures them once while they still run, which stores most of what they wrote, and then again while they are paused. It lets them go on when virtax has saved their state and frozen their memory, and virtax stores the points after that. Another small process lets the machines go on. It does so too when Lifeboat is killed.
+- **Points of paused machines.** virtax can capture a machine that is paused, so all of them can be captured in one state. Lifeboat captures them twice while they still run: the first stores most of what they wrote, the second what they wrote during the first. Then it captures them while they are paused, with next to nothing left to store. It lets them go on when virtax has saved their state and frozen their memory, and virtax stores the points after that. Another small process lets the machines go on. It does so too when Lifeboat is killed.
 - **Frozen layers** never change, so a layer that was stored once is never read again. That is what makes later backups small.
 - **The order of layers comes from virtax, never from their names.** virtax merges old memory layers and gives the result a newer name, so sorting by name would bring back old memory. All three backups checked above had layers whose names were out of order. If virtax's record does not show exactly our own capture, Lifeboat tries again, and then refuses.
 - **The hand-over.** virtax keeps spare monitors ready and hands each new machine to one of them. For the seconds of a restore, Lifeboat stands between the two and passes everything on untouched, except for the one machine it waits for: it writes that machine's memory through virtax's host module and adds the saved state to the request. If that fails, the request never goes on, so a machine is not started anew by mistake. It only stands at monitors that have no machine yet, so whatever becomes of Lifeboat, virtax still reaches the machines that run.
@@ -587,7 +587,7 @@ Ferry showed before us that a machine can go on in another virtax cluster with i
 ## Tests and code
 
 ```bash
-cargo test                          # 56 tests on Linux, about two minutes
+cargo test                          # 60 tests on Linux, about two minutes
 cargo test --release -- --ignored   # exchanges every object for every other one
 ```
 
