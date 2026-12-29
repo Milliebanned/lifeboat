@@ -30,6 +30,12 @@ tempfile = "3"
 [lints.rust]
 unsafe_code = "deny"
 
+[lints.clippy]
+# About the size of types and of lists of arguments only.
+type_complexity = "allow"
+result_large_err = "allow"
+too_many_arguments = "allow"
+
 [profile.release]
 strip = "debuginfo"
 

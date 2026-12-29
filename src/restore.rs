@@ -117,7 +117,9 @@ pub(crate) fn phase(machine: &str) -> Result<String> {
 /// The words a list in virtax's answer holds.
 fn words(value: &Value) -> Result<Vec<String>> {
     let all = value.as_array().map(Vec::as_slice).unwrap_or_default();
-    all.iter().map(|word| Ok(word.as_str().context("a strange word in the machine's description")?.to_owned())).collect()
+    all.iter()
+        .map(|word| Ok(word.as_str().context("a strange word in the machine's description")?.to_owned()))
+        .collect()
 }
 
 pub(crate) fn only(value: &Value, known: &[&str], what: &str) -> Result<()> {
@@ -400,7 +402,13 @@ pub(crate) struct Prepared<'a> {
 }
 
 /// Checks the whole backup and makes the machine's disks. `machine` is its description with the networks it has here.
-pub(crate) fn prepare<'a>(store: &Store, backup: &'a Backup, mut machine: Value, wanted: &Wanted, helper: &str) -> Result<Prepared<'a>> {
+pub(crate) fn prepare<'a>(
+    store: &Store,
+    backup: &'a Backup,
+    mut machine: Value,
+    wanted: &Wanted,
+    helper: &str,
+) -> Result<Prepared<'a>> {
     let name = wanted.name.clone().unwrap_or_else(|| backup.machine_name.clone());
     let mut took = Vec::new();
     let mut since = Instant::now();
@@ -429,66 +437,79 @@ impl Prepared<'_> {
     pub(crate) fn start(self) -> Result<(Restored, Made)> {
         let Self { backup, machine, name, disks, mut took, mut made, folder, or_fresh } = self;
         let since = Instant::now();
-    let boot = backup.described.disks.first().context("the backup describes no disk")?;
-    let (mut told, first) = arguments(&machine, boot)?;
-    crate::go_on()?;
-    let boot = &disks.iter().find(|(block, _)| *block == first).context("the boot disk is not in the backup")?.1;
-    // If this is killed here, virtax starts the machine anew from its disk. It must not look as if it had come back.
-    told.splice(0..0, ["machine", "create", boot, "--json", &format!("--name={name}{UNFINISHED}")].map(str::to_owned));
-    let told: Vec<_> = told.iter().map(String::as_str).collect();
-    if backup.off() {
-        let id = leave_off(boot, &told, &mut made)?;
-        took.push(("make it, and leave it off", since.elapsed()));
-        let restored = finished(&id, &machine, &name)?;
-        return Ok((Restored { id, name, addresses: restored, anew: false, off: true, because: None, took }, made));
-    }
-    let (memory, size) = (folder.0.join("memory"), backup.memory.size);
-    let assets = match &backup.assets {
-        None => None,
-        Some(it) => {
-            let file = assets_kept(Path::new("/proc"), &ASSETS)?.join("seen").join(format!("{}.assets", it.name));
-            keep(&folder.0.join(format!("assets-{}", it.name)), &file)?;
-            Some((it.name.clone(), file))
-        }
-    };
-    let saved = Saved {
-        state: fs::read(folder.0.join("state"))?,
-        or_fresh,
-        assets,
-        lay: Box::new(move |region| lay(&memory, size, region)),
-    };
-    let handover = Handover::stand(Path::new(MONITORS), boot, saved)?;
-    let id = made.note("machine", &vx(&told)?)?;
-    handover.wait(PATIENCE)?;
-    let until = Instant::now() + PATIENCE;
-    let mut because = None;
-    loop {
+        let boot = backup.described.disks.first().context("the backup describes no disk")?;
+        let (mut told, first) = arguments(&machine, boot)?;
         crate::go_on()?;
-        let now = vx(&["machine", "get", &id, "--json"])?;
-        if now["phase"] == "running" {
-            break;
+        let boot = &disks.iter().find(|(block, _)| *block == first).context("the boot disk is not in the backup")?.1;
+        // If this is killed here, virtax starts the machine anew from its disk. It must not look as if it had come back.
+        told.splice(
+            0..0,
+            ["machine", "create", boot, "--json", &format!("--name={name}{UNFINISHED}")].map(str::to_owned),
+        );
+        let told: Vec<_> = told.iter().map(String::as_str).collect();
+        if backup.off() {
+            let id = leave_off(boot, &told, &mut made)?;
+            took.push(("make it, and leave it off", since.elapsed()));
+            let restored = finished(&id, &machine, &name)?;
+            return Ok((Restored { id, name, addresses: restored, anew: false, off: true, because: None, took }, made));
         }
-        let waiting = now["waiting"].as_str().unwrap_or_default();
-        if let Some(why) = could_not_start(waiting) {
-            ensure!(or_fresh, "its memory cannot go on here: {why}. Restore it with --or-fresh to start it from its disks, as after a power cut");
-            because.get_or_insert(why);
+        let (memory, size) = (folder.0.join("memory"), backup.memory.size);
+        let assets = match &backup.assets {
+            None => None,
+            Some(it) => {
+                let file = assets_kept(Path::new("/proc"), &ASSETS)?.join("seen").join(format!("{}.assets", it.name));
+                keep(&folder.0.join(format!("assets-{}", it.name)), &file)?;
+                Some((it.name.clone(), file))
+            }
+        };
+        let saved = Saved {
+            state: fs::read(folder.0.join("state"))?,
+            or_fresh,
+            assets,
+            lay: Box::new(move |region| lay(&memory, size, region)),
+        };
+        let handover = Handover::stand(Path::new(MONITORS), boot, saved)?;
+        let id = made.note("machine", &vx(&told)?)?;
+        handover.wait(PATIENCE)?;
+        let until = Instant::now() + PATIENCE;
+        let mut because = None;
+        loop {
+            crate::go_on()?;
+            let now = vx(&["machine", "get", &id, "--json"])?;
+            if now["phase"] == "running" {
+                break;
+            }
+            let waiting = now["waiting"].as_str().unwrap_or_default();
+            if let Some(why) = could_not_start(waiting) {
+                ensure!(
+                    or_fresh,
+                    "its memory cannot go on here: {why}. Restore it with --or-fresh to start it from its disks, as after a power cut"
+                );
+                because.get_or_insert(why);
+            }
+            ensure!(
+                Instant::now() < until,
+                "the machine was handed over and does not run: virtax calls it {}. {waiting}",
+                text(&now, "phase")?
+            );
+            sleep(Duration::from_millis(100));
         }
-        ensure!(Instant::now() < until, "the machine was handed over and does not run: virtax calls it {}. {waiting}", text(&now, "phase")?);
-        sleep(Duration::from_millis(100));
-    }
-    // Only now may virtax find its monitors at their own sockets again.
-    drop(handover);
-    let up = answers(&id)?;
-    // A machine that was started anew has not been up for as long as this took.
-    let anew = up <= since.elapsed().as_secs_f64();
-    ensure!(!anew || or_fresh, "it started anew, without the memory it had. Restore it with --or-fresh if its disks are enough");
-    took.push(("lay the memory and start", since.elapsed()));
+        // Only now may virtax find its monitors at their own sockets again.
+        drop(handover);
+        let up = answers(&id)?;
+        // A machine that was started anew has not been up for as long as this took.
+        let anew = up <= since.elapsed().as_secs_f64();
+        ensure!(
+            !anew || or_fresh,
+            "it started anew, without the memory it had. Restore it with --or-fresh if its disks are enough"
+        );
+        took.push(("lay the memory and start", since.elapsed()));
 
-    let addresses = finished(&id, &machine, &name)?;
-    if machine["phase"] == "paused" {
-        within(PATIENCE, &["machine", "pause", "--wait", &id])?;
-    }
-    Ok((Restored { id, name, addresses, anew, off: false, because, took }, made))
+        let addresses = finished(&id, &machine, &name)?;
+        if machine["phase"] == "paused" {
+            within(PATIENCE, &["machine", "pause", "--wait", &id])?;
+        }
+        Ok((Restored { id, name, addresses, anew, off: false, because, took }, made))
     }
 }
 
@@ -496,7 +517,11 @@ impl Prepared<'_> {
 /// start is kept from all monitors until it is stopped: nothing in it ever runs.
 fn leave_off(boot: &str, told: &[&str], made: &mut Made) -> Result<String> {
     let never = Box::new(|_: &str| bail!("it was switched off, and stays so"));
-    let handover = Handover::stand(Path::new(MONITORS), boot, Saved { state: Vec::new(), or_fresh: false, assets: None, lay: never })?;
+    let handover = Handover::stand(
+        Path::new(MONITORS),
+        boot,
+        Saved { state: Vec::new(), or_fresh: false, assets: None, lay: never },
+    )?;
     let id = made.note("machine", &vx(told)?)?;
     let until = Instant::now() + PATIENCE;
     loop {
@@ -596,7 +621,13 @@ pub(crate) fn marks(of: &Value) -> Result<Vec<String>> {
 }
 
 /// Makes the machine's disks, writes what they held, reads it back, and names them in its description.
-fn disks(machine: &mut Value, backup: &Backup, folder: &Path, source: &str, made: &mut Made) -> Result<Vec<(String, String)>> {
+fn disks(
+    machine: &mut Value,
+    backup: &Backup,
+    folder: &Path,
+    source: &str,
+    made: &mut Made,
+) -> Result<Vec<(String, String)>> {
     let mut disks = Vec::new();
     let devices = machine["shape"]["devices"].as_array_mut().context("the machine's devices are not described")?;
     for device in devices.iter_mut().filter(|device| device["kind"] == "block") {
@@ -641,7 +672,9 @@ fn answers(machine: &str) -> Result<f64> {
     loop {
         crate::go_on()?;
         let read = within(Duration::from_secs(10), &["machine", "fs", "read", machine, "/proc/uptime"]);
-        let up = read.and_then(|said| Ok(said.split_whitespace().next().context("it does not say how long it is up")?.parse()?));
+        let up = read.and_then(|said| {
+            Ok(said.split_whitespace().next().context("it does not say how long it is up")?.parse()?)
+        });
         match up {
             Ok(up) => return Ok(up),
             Err(error) if Instant::now() > until => return Err(error.context("the machine does not answer")),
@@ -651,7 +684,12 @@ fn answers(machine: &str) -> Result<f64> {
 }
 
 /// Runs a script in a machine with what `feed` writes as its input, and answers what it says.
-pub(crate) fn inside(machine: &str, most: u32, script: &str, feed: impl FnOnce(&mut dyn std::io::Write) -> Result<()>) -> Result<String> {
+pub(crate) fn inside(
+    machine: &str,
+    most: u32,
+    script: &str,
+    feed: impl FnOnce(&mut dyn std::io::Write) -> Result<()>,
+) -> Result<String> {
     let mut child = Command::new("timeout")
         .args([&most.to_string(), "vx", "machine", "exec", "--input", machine, "--", "sh", "-c", script])
         .stdin(Stdio::piped())
@@ -666,7 +704,11 @@ pub(crate) fn inside(machine: &str, most: u32, script: &str, feed: impl FnOnce(&
     let done = child.wait_with_output()?;
     if !done.status.success() {
         let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
-        bail!("a command in {machine} ended with {}: {}", done.status, if said.is_empty() { "it said nothing" } else { &said });
+        bail!(
+            "a command in {machine} ended with {}: {}",
+            done.status,
+            if said.is_empty() { "it said nothing" } else { &said }
+        );
     }
     fed?;
     Ok(String::from_utf8(done.stdout)?)
@@ -724,7 +766,8 @@ fn write(helper: &str, block: &str, from: &Path) -> Result<()> {
         }
         Ok(())
     })?;
-    let script = format!("{find}; while read at count; do dd if=$dev bs=1M skip=$at count=$count 2>/dev/null; done | sha256sum");
+    let script =
+        format!("{find}; while read at count; do dd if=$dev bs=1M skip=$at count=$count 2>/dev/null; done | sha256sum");
     let read = inside(helper, 600, &script, |input| {
         let lines: String = stretches.iter().map(|(at, count)| format!("{at} {count}\n")).collect();
         Ok(input.write_all(lines.as_bytes())?)
@@ -812,7 +855,8 @@ mod tests {
             "ports":[],"to":"0.0.0.0/0"}],"kind":"net","name":"eth0","names":["db","db2"],"network":"net_1"},
             {"address":"10.150.4.1","egress":false,"kind":"net","name":"eth1","names":[],"network":"net_1"}],
             "kind":"oci","memory":209715200,"most":{"cpus":2,"memory":478150656}},"tags":["t1"],"wanted":"running"});
-        let boot = json!({"id": "dsk_1", "says": {"command": ["/entry"], "args": ["serve"], "workdir": "/srv", "env": {}}});
+        let boot =
+            json!({"id": "dsk_1", "says": {"command": ["/entry"], "args": ["serve"], "workdir": "/srv", "env": {}}});
         (machine, boot)
     }
 
@@ -820,7 +864,10 @@ mod tests {
     fn virtax_says_why_a_machine_could_not_start() {
         let said = "the vmm refused to take the machine: transport error; its worker could not start it, once since 13:16 UTC: \
                     processor 0: this host's processor lacks features: leaf 0x7.0 Ebx 0x2810 (bits 4, 11); it is started again at 13:16 UTC";
-        assert_eq!(could_not_start(said).unwrap(), "processor 0: this host's processor lacks features: leaf 0x7.0 Ebx 0x2810 (bits 4, 11)");
+        assert_eq!(
+            could_not_start(said).unwrap(),
+            "processor 0: this host's processor lacks features: leaf 0x7.0 Ebx 0x2810 (bits 4, 11)"
+        );
         assert_eq!(could_not_start("its disk dsk_1 is being copied"), None);
         assert_eq!(could_not_start(""), None);
     }
@@ -831,11 +878,28 @@ mod tests {
         let (told, first) = arguments(&machine, &boot).unwrap();
         assert_eq!(first, "boot");
         let expected = [
-            "--cpus=1", "--memory=209715200", "--most-cpus=2", "--most-memory=478150656", "--block=data=dsk_2:/data",
-            "--net=eth0=net_1:10.150.4.0", "--known-as=eth0=db", "--known-as=eth0=db2",
-            "--egress=eth0=deny 10.0.0.0/8 tcp 25,80-90", "--egress=eth0=allow 0.0.0.0/0", "--net=eth1=net_1:10.150.4.1",
-            "--egress=eth1=none", "--workdir=/tmp", "--user=root", "--stop-signal=INT", "--when-it-ends=restart",
-            "--command=sleep", "--env=A=b c=d", "--label=x=", "--tag=t1", "--", "86400",
+            "--cpus=1",
+            "--memory=209715200",
+            "--most-cpus=2",
+            "--most-memory=478150656",
+            "--block=data=dsk_2:/data",
+            "--net=eth0=net_1:10.150.4.0",
+            "--known-as=eth0=db",
+            "--known-as=eth0=db2",
+            "--egress=eth0=deny 10.0.0.0/8 tcp 25,80-90",
+            "--egress=eth0=allow 0.0.0.0/0",
+            "--net=eth1=net_1:10.150.4.1",
+            "--egress=eth1=none",
+            "--workdir=/tmp",
+            "--user=root",
+            "--stop-signal=INT",
+            "--when-it-ends=restart",
+            "--command=sleep",
+            "--env=A=b c=d",
+            "--label=x=",
+            "--tag=t1",
+            "--",
+            "86400",
         ];
         assert_eq!(told, expected);
     }
@@ -848,10 +912,18 @@ mod tests {
         assert!(told.contains(&"--command=/entry".into()) && told.contains(&"--workdir=/srv".into()));
         assert_eq!(told[told.len() - 2..], ["--", "serve"]);
         machine["inside"]["args"] = json!(["other"]);
-        assert_eq!(arguments(&machine, &boot).unwrap().0.last().unwrap(), "other", "its own words come before the image's");
+        assert_eq!(
+            arguments(&machine, &boot).unwrap().0.last().unwrap(),
+            "other",
+            "its own words come before the image's"
+        );
         machine["inside"]["command"] = json!(["own"]);
         machine["inside"]["args"] = json!([]);
-        assert_eq!(arguments(&machine, &boot).unwrap().0.last().unwrap(), "--", "the image's words are for its command");
+        assert_eq!(
+            arguments(&machine, &boot).unwrap().0.last().unwrap(),
+            "--",
+            "the image's words are for its command"
+        );
     }
 
     #[test]

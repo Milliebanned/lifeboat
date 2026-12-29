@@ -11,10 +11,10 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context as _, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use lifeboat::backup::{Backup, check, take};
+use lifeboat::pool::Pool;
 use lifeboat::prove::{Proof, prove};
 use lifeboat::restore::{Restored, Wanted, hindered, restore};
 use lifeboat::server::{self, Came, Outside, Server};
-use lifeboat::pool::Pool;
 use lifeboat::store::{Kind, Store, make_key, write_whole};
 use lifeboat::virtax::Virtax;
 
@@ -253,7 +253,11 @@ fn back_up_all(store: &Store, virtax: &Virtax, pool: &Path, keep: bool, key: &Pa
     let since = Instant::now();
     // Only saves time and room, so whatever cannot be read here is no trouble.
     let before = last(store, key).1.and_then(|name| Server::open(store, &name).ok());
-    let lately = before.filter(|it| SystemTime::now().duration_since(SystemTime::UNIX_EPOCH + Duration::from_secs(it.taken)).is_ok_and(|ago| ago < LATELY));
+    let lately = before.filter(|it| {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH + Duration::from_secs(it.taken))
+            .is_ok_and(|ago| ago < LATELY)
+    });
     let lately = lately.and_then(|it| it.backups(store).ok()).unwrap_or_default();
     let lately: Vec<_> = lately.into_iter().map(|it| it.machine).collect();
     let moment = virtax.capture_all(pool, &lately)?;
@@ -320,7 +324,8 @@ fn prove_now(at: &At, by: &By, asked: Option<&str>) -> Result<()> {
             (Kind::Backup, one.name.clone(), vec![one])
         }
     };
-    let proof = prove(&store, kind, &name, &backups, &by.work, &by.helpers).with_context(|| format!("{name} was not proved"))?;
+    let proof = prove(&store, kind, &name, &backups, &by.work, &by.helpers)
+        .with_context(|| format!("{name} was not proved"))?;
     for one in &proof.machines {
         match &one.trouble {
             Some(why) => println!("NOT GOOD  {}: {why}", one.machine),
@@ -408,7 +413,8 @@ fn keep_going(every: Duration, on_trouble: Option<&str>, mut round: impl FnMut()
             }
             eprintln!("TROUBLE: {error:#}");
             if let Some(command) = on_trouble {
-                let told = Command::new("sh").args(["-c", command]).env("LIFEBOAT_TROUBLE", format!("{error:#}")).status();
+                let told =
+                    Command::new("sh").args(["-c", command]).env("LIFEBOAT_TROUBLE", format!("{error:#}")).status();
                 if !told.as_ref().is_ok_and(std::process::ExitStatus::success) {
                     eprintln!("the command for trouble did not succeed either: {told:?}");
                 }
@@ -468,7 +474,10 @@ fn restore_all(store: &Store, server: &Server, wanted: &Wanted) -> Result<()> {
     for (what, why) in &server.left_out {
         eprintln!("was not in the backup: {what} ({why})");
     }
-    ensure!(missing == 0, "{missing} things did not come back; the rest runs. Run this again once the reasons are gone");
+    ensure!(
+        missing == 0,
+        "{missing} things did not come back; the rest runs. Run this again once the reasons are gone"
+    );
     let took = since.elapsed().as_secs_f64();
     match fresh {
         0 => eprintln!("the whole server runs again after {took:.1} s, from the moment of {}", server.name),
@@ -554,7 +563,12 @@ fn main() -> Result<()> {
             for name in servers {
                 let server = Server::open(&store, &name)?;
                 let names: Vec<_> = server.backups(&store)?.into_iter().map(|it| it.machine_name).collect();
-                println!("{name}  the whole server: {}  {}  taken {}", names.join(", "), standing(&store, Kind::Server, &name), when(server.taken));
+                println!(
+                    "{name}  the whole server: {}  {}  taken {}",
+                    names.join(", "),
+                    standing(&store, Kind::Server, &name),
+                    when(server.taken)
+                );
             }
             for name in backups {
                 let backup = Backup::open(&store, &name)?;
@@ -566,7 +580,11 @@ fn main() -> Result<()> {
                 println!(
                     "{name}  {}  {}  disks {}{proved}  taken {}",
                     backup.machine_name,
-                    if backup.off() { "switched off".to_owned() } else { format!("memory {}", megabytes(backup.memory.size)) },
+                    if backup.off() {
+                        "switched off".to_owned()
+                    } else {
+                        format!("memory {}", megabytes(backup.memory.size))
+                    },
                     megabytes(disks),
                     when(backup.taken)
                 );
@@ -606,7 +624,9 @@ fn main() -> Result<()> {
             };
             let wanted = Wanted { name, work, helpers, or_fresh };
             if let Some(whole) = whole {
-                let good = |name: &&String| Proof::read(&store, Kind::Server, name).is_ok_and(|it| it.is_some_and(|it| it.good()));
+                let good = |name: &&String| {
+                    Proof::read(&store, Kind::Server, name).is_ok_and(|it| it.is_some_and(|it| it.good()))
+                };
                 let proof = Proof::read(&store, Kind::Server, whole).ok().flatten();
                 if let Some(proof) = proof.filter(|proof| !proof.good()) {
                     eprintln!("warning: this backup did not prove good: {}", proof.troubles());

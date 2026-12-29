@@ -47,15 +47,18 @@ pub struct Fake(pub Vec<u8>);
 impl Fake {
     pub fn segment(&mut self, layer: &str, kind: u8, ordinal: u32, contents: &[u8]) {
         let at = self.0.len() as u64;
-        let header = block(b"VXSG", &[
-            (6, &[kind]),
-            (8, &ordinal.to_le_bytes()),
-            (16, &SEGMENT.to_le_bytes()),
-            (24, &at.to_le_bytes()),
-            (32, &tag(layer).to_le_bytes()),
-            (40, &(layer.len() as u16).to_le_bytes()),
-            (48, layer.as_bytes()),
-        ]);
+        let header = block(
+            b"VXSG",
+            &[
+                (6, &[kind]),
+                (8, &ordinal.to_le_bytes()),
+                (16, &SEGMENT.to_le_bytes()),
+                (24, &at.to_le_bytes()),
+                (32, &tag(layer).to_le_bytes()),
+                (40, &(layer.len() as u16).to_le_bytes()),
+                (48, layer.as_bytes()),
+            ],
+        );
         self.0.extend(header);
         self.0.extend(contents);
         self.0.resize((at + SEGMENT) as usize, 0);
@@ -81,16 +84,19 @@ impl Fake {
             }
             let place = (log.len() as u64 - 1) * SEGMENT + (2 * BLOCK + log.last().unwrap().len()) as u64;
             let last = log.last_mut().unwrap();
-            last.extend(block(b"VXLB", &[
-                (6, &1u16.to_le_bytes()),
-                (8, &tag(layer).to_le_bytes()),
-                (16, &(sequence as u64).to_le_bytes()),
-                (24, &((payload / BLOCK) as u32).to_le_bytes()),
-                (32, &(at / 512).to_le_bytes()),
-                (40, &((size / 512) as u32).to_le_bytes()),
-                (44, &[kind]),
-                (48, &crc32c::crc32c(bytes).to_le_bytes()),
-            ]));
+            last.extend(block(
+                b"VXLB",
+                &[
+                    (6, &1u16.to_le_bytes()),
+                    (8, &tag(layer).to_le_bytes()),
+                    (16, &(sequence as u64).to_le_bytes()),
+                    (24, &((payload / BLOCK) as u32).to_le_bytes()),
+                    (32, &(at / 512).to_le_bytes()),
+                    (40, &((size / 512) as u32).to_le_bytes()),
+                    (44, &[kind]),
+                    (48, &crc32c::crc32c(bytes).to_le_bytes()),
+                ],
+            ));
             last.extend(bytes);
             last.resize(last.len().next_multiple_of(BLOCK), 0);
             for number in [at / 512, size / 512, if kind == 1 { place } else { u64::MAX }] {
@@ -100,11 +106,14 @@ impl Fake {
         for (ordinal, part) in log.iter().enumerate() {
             self.segment(layer, 1, ordinal as u32, part);
         }
-        let mut stream = block(b"VXMP", &[
-            (8, &tag(layer).to_le_bytes()),
-            (32, &(writes.len() as u64).to_le_bytes()),
-            (40, &crc32c::crc32c(&map).to_le_bytes()),
-        ]);
+        let mut stream = block(
+            b"VXMP",
+            &[
+                (8, &tag(layer).to_le_bytes()),
+                (32, &(writes.len() as u64).to_le_bytes()),
+                (40, &crc32c::crc32c(&map).to_le_bytes()),
+            ],
+        );
         stream.extend(map);
         self.stream(layer, 2, &stream);
     }
@@ -115,14 +124,17 @@ impl Fake {
             pages.iter().flat_map(|(at, bytes)| [*at, bytes.len() as u64]).flat_map(u64::to_le_bytes).collect();
         index.extend(data.chunks(1 << 20).flat_map(|piece| crc32c::crc32c(piece).to_le_bytes()));
         let data_at = (BLOCK + index.len()).next_multiple_of(BLOCK);
-        let mut stream = block(b"VXMM", &[
-            (8, &tag(layer).to_le_bytes()),
-            (16, &(pages.len() as u64).to_le_bytes()),
-            (24, &(data.len() as u64).to_le_bytes()),
-            (32, &(1u64 << 20).to_le_bytes()),
-            (40, &(data_at as u64).to_le_bytes()),
-            (48, &crc32c::crc32c(&index).to_le_bytes()),
-        ]);
+        let mut stream = block(
+            b"VXMM",
+            &[
+                (8, &tag(layer).to_le_bytes()),
+                (16, &(pages.len() as u64).to_le_bytes()),
+                (24, &(data.len() as u64).to_le_bytes()),
+                (32, &(1u64 << 20).to_le_bytes()),
+                (40, &(data_at as u64).to_le_bytes()),
+                (48, &crc32c::crc32c(&index).to_le_bytes()),
+            ],
+        );
         stream.extend(index);
         stream.resize(data_at, 0);
         stream.extend(data);
@@ -136,14 +148,17 @@ impl Fake {
         packed.extend(assets.iter().flat_map(|(at, bytes)| [*at, bytes.len() as u64]).flat_map(u64::to_le_bytes));
         packed.resize(packed.len().next_multiple_of(BLOCK), 0);
         packed.extend(assets.iter().flat_map(|(_, bytes)| bytes.clone()));
-        let mut stream = block(b"VXSV", &[
-            (8, &tag(point).to_le_bytes()),
-            (16, &(state.len() as u64).to_le_bytes()),
-            (24, &crc32c::crc32c(state).to_le_bytes()),
-            (32, &(packed.len() as u64).to_le_bytes()),
-            (40, &crc32c::crc32c(&packed).to_le_bytes()),
-            (48, "ab".repeat(32).as_bytes()),
-        ]);
+        let mut stream = block(
+            b"VXSV",
+            &[
+                (8, &tag(point).to_le_bytes()),
+                (16, &(state.len() as u64).to_le_bytes()),
+                (24, &crc32c::crc32c(state).to_le_bytes()),
+                (32, &(packed.len() as u64).to_le_bytes()),
+                (40, &crc32c::crc32c(&packed).to_le_bytes()),
+                (48, "ab".repeat(32).as_bytes()),
+            ],
+        );
         stream.extend(state);
         stream.resize(stream.len().next_multiple_of(BLOCK), 0);
         stream.extend(packed);

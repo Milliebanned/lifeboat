@@ -411,7 +411,8 @@ pub fn check(store: &Store, names: &[String]) -> Result<Checked> {
     for name in names {
         let backup = Backup::open(store, name)?;
         if let Some((before, id)) = &backup.before {
-            let contents = store.get(Kind::Backup, before).with_context(|| format!("backup {name} follows {before}"))?;
+            let contents =
+                store.get(Kind::Backup, before).with_context(|| format!("backup {name} follows {before}"))?;
             ensure!(store.name(Kind::Backup, &contents) == *id, "backup {before} is not the one {name} follows");
         }
         checked.backups += 1;
@@ -423,7 +424,11 @@ pub fn check(store: &Store, names: &[String]) -> Result<Checked> {
                 checked.parts += 1;
                 for (piece, (_, slices)) in part.pieces.iter().zip(windows(&part.runs)) {
                     if seen.insert(piece.id.clone()) {
-                        pieces.push((&layer.name, piece.id.clone(), slices.iter().map(|slice| slice.size).sum::<u64>()));
+                        pieces.push((
+                            &layer.name,
+                            piece.id.clone(),
+                            slices.iter().map(|slice| slice.size).sum::<u64>(),
+                        ));
                     }
                 }
             }

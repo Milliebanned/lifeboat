@@ -4,7 +4,14 @@
 
 You tell your agent: *"My server died. Bring everything back."* About a minute later every machine runs again on a new server, in the middle of what it was doing: same memory, same programs, same addresses, and the connections between the machines still open.
 
-Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for people who host machines on a virtax server and for the AI agents that look after it. It copies every running machine at the same moment, memory and disks and processor state, and the disks of every machine that is switched off, encrypted before they leave the server. It starts copies of its backups, cut off from everything, to prove that they come back. And it brings a lost server back, for an agent over [MCP](https://modelcontextprotocol.io) or for a person with one command, `lifeboat restore`. It refuses anything that is missing or was changed, and says so.
+Lifeboat allows AI agents, and you, to:
+
+- **back up a whole [virtax](https://virtax.dev) server somewhere else**: every running machine at one moment, with its memory, disks and processor state, and every machine that is switched off. All of it is encrypted before it leaves the server;
+- **prove that a backup works**, by starting a copy of it, cut off from everything, before you need it;
+- **bring a lost server back on a new one, still running**: an agent does it over [MCP](https://modelcontextprotocol.io), a person with one command, `lifeboat restore`;
+- **find out when a backup was damaged or changed**: it is refused, with the reason.
+
+It is for people who host machines on a virtax server, and for the AI agents that look after it.
 
 **Watch it run:** [video, 2 min 37 s](https://youtu.be/2VHLXTDKm1Q) · **Website:** [lifeboat.milliebanned.xyz](https://lifeboat.milliebanned.xyz/) · **For agents:** [llms.txt](site/llms.txt) · **Logs of every test:** [proof/](proof) · [Install it](#how-to-run-it) · [Try it in two minutes](#try-it-in-two-minutes)
 
@@ -117,7 +124,7 @@ To set this up yourself, see [Run it with an AI agent](#run-it-with-an-ai-agent)
 
 ## How to run it
 
-There are three ways. The commands below were run on a real server on 29 December 2026, except the setup of a bucket and of the service, which were tested on 27 and 28 December.
+There are three ways. The commands below were run on a real server on 29 December 2026, and [a test](proof/rounds/readme.sh) follows them word for word on a fresh server at every change, by hand and as an agent. [Its newest runs](https://github.com/Milliebanned/lifeboat/actions/workflows/versions.yml).
 
 | You want to | Go to | Takes |
 |---|---|---|

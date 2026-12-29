@@ -82,7 +82,16 @@ pub fn stamp(seconds: u64) -> String {
 }
 
 /// The `Authorization` of a request. `headers` are all that are signed, in the order of their names.
-fn authorization(who: &Who, region: &str, method: &str, path: &str, query: &str, headers: &[(&str, &str)], payload: &str, at: &str) -> String {
+fn authorization(
+    who: &Who,
+    region: &str,
+    method: &str,
+    path: &str,
+    query: &str,
+    headers: &[(&str, &str)],
+    payload: &str,
+    at: &str,
+) -> String {
     let lines: String = headers.iter().map(|(name, value)| format!("{name}:{value}\n")).collect();
     let names = headers.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(";");
     let request = format!("{method}\n{path}\n{query}\n{lines}\n{names}\n{payload}");
@@ -91,7 +100,11 @@ fn authorization(who: &Who, region: &str, method: &str, path: &str, query: &str,
     let text = format!("AWS4-HMAC-SHA256\n{at}\n{scope}\n{}", hex(&Sha256::digest(request)));
     let first = Zeroizing::new(format!("AWS4{}", *who.secret));
     let key = [region, "s3", "aws4_request"].iter().fold(signed(first.as_bytes(), day), |key, part| signed(&key, part));
-    format!("AWS4-HMAC-SHA256 Credential={}/{scope},SignedHeaders={names},Signature={}", who.id, hex(&signed(&key, &text)))
+    format!(
+        "AWS4-HMAC-SHA256 Credential={}/{scope},SignedHeaders={names},Signature={}",
+        who.id,
+        hex(&signed(&key, &text))
+    )
 }
 
 /// What stands between `<name>` and `</name>`, and what follows.
@@ -137,14 +150,18 @@ impl Bucket {
     /// When the variables that say who asks are not set.
     pub fn open(bucket: &str, prefix: String) -> Result<Self> {
         let said = |name: &str| std::env::var(name).ok().filter(|it| !it.is_empty());
-        let needed = |name: &str| said(name).with_context(|| format!("{name} is not set: a store in a bucket needs it"));
+        let needed =
+            |name: &str| said(name).with_context(|| format!("{name} is not set: a store in a bucket needs it"));
         let region = said("AWS_REGION").or_else(|| said("AWS_DEFAULT_REGION"));
         let endpoint = said("AWS_ENDPOINT_URL_S3").or_else(|| said("AWS_ENDPOINT_URL"));
         let region = region.unwrap_or_else(|| if endpoint.is_some() { "auto" } else { "us-east-1" }.to_owned());
         let endpoint = endpoint.unwrap_or_else(|| format!("https://s3.{region}.amazonaws.com"));
         let endpoint = endpoint.trim_end_matches('/').to_owned();
         let host = endpoint.strip_prefix("https://").or_else(|| endpoint.strip_prefix("http://"));
-        ensure!(host.is_some_and(|host| !host.is_empty() && !host.contains('/')), "AWS_ENDPOINT_URL is no address such as https://host");
+        ensure!(
+            host.is_some_and(|host| !host.is_empty() && !host.contains('/')),
+            "AWS_ENDPOINT_URL is no address such as https://host"
+        );
         let who = Who {
             id: needed("AWS_ACCESS_KEY_ID")?,
             secret: Zeroizing::new(needed("AWS_SECRET_ACCESS_KEY")?),
@@ -172,7 +189,8 @@ impl Bucket {
         }
         let allowed = authorization(&self.who, &self.region, method, path, query, &headers, &payload, &at);
         let mark = if query.is_empty() { "" } else { "?" };
-        let mut request = ureq::http::Request::builder().method(method).uri(format!("{}{path}{mark}{query}", self.endpoint));
+        let mut request =
+            ureq::http::Request::builder().method(method).uri(format!("{}{path}{mark}{query}", self.endpoint));
         for (name, value) in &headers[1..] {
             request = request.header(*name, *value);
         }
@@ -188,14 +206,20 @@ impl Bucket {
     }
 
     fn ask(&self, method: &str, name: &str, query: &str, body: &[u8]) -> Result<Answer> {
-        let path = if name.is_empty() { self.path.clone() } else { format!("{}/{}{}", self.path, escaped(&self.prefix, true), escaped(name, true)) };
+        let path = if name.is_empty() {
+            self.path.clone()
+        } else {
+            format!("{}/{}{}", self.path, escaped(&self.prefix, true), escaped(name, true))
+        };
         let mut tried = 0;
         loop {
             crate::go_on()?;
             tried += 1;
             let why = match self.once(method, &path, query, body) {
                 Ok((200..=299, said)) => return Ok(Answer::Good(said)),
-                Ok((404, said)) if !name.is_empty() && !String::from_utf8_lossy(&said).contains("NoSuchBucket") => return Ok(Answer::Missing),
+                Ok((404, said)) if !name.is_empty() && !String::from_utf8_lossy(&said).contains("NoSuchBucket") => {
+                    return Ok(Answer::Missing);
+                }
                 Ok((status, said)) => {
                     let said = String::from_utf8_lossy(&said);
                     let word = |name| within(&said, name).map(|(it, _)| it).unwrap_or_default();
@@ -250,7 +274,10 @@ impl Bucket {
             let Answer::Good(said) = self.ask("GET", "", &query, &[])? else { bail!("there is no such bucket") };
             let (found, more) = page(std::str::from_utf8(&said).context("the bucket's list is damaged")?)?;
             for (name, size) in found {
-                all.push((name.strip_prefix(&self.prefix).context("the bucket lists what was not asked for")?.to_owned(), size));
+                all.push((
+                    name.strip_prefix(&self.prefix).context("the bucket lists what was not asked for")?.to_owned(),
+                    size,
+                ));
             }
             match more {
                 None => return Ok(all),

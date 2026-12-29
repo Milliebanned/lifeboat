@@ -1,7 +1,7 @@
 //! What virtax says about a machine: through `vx`, through `virtax-control layers`, and in the worker's own record.
 
-use std::path::{Path, PathBuf};
 use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -69,7 +69,11 @@ pub(crate) fn run(program: &str, arguments: &[&str]) -> Result<String> {
     let done = Command::new(program).args(arguments).output().with_context(|| format!("cannot run {program}"))?;
     if !done.status.success() {
         let said = [done.stderr, done.stdout].concat();
-        bail!("{program} {} failed: {}", arguments[..2.min(arguments.len())].join(" "), String::from_utf8_lossy(&said).trim());
+        bail!(
+            "{program} {} failed: {}",
+            arguments[..2.min(arguments.len())].join(" "),
+            String::from_utf8_lossy(&said).trim()
+        );
     }
     Ok(String::from_utf8(done.stdout)?)
 }
@@ -77,8 +81,9 @@ pub(crate) fn run(program: &str, arguments: &[&str]) -> Result<String> {
 /// The same for what waits: virtax itself may wait for ever.
 pub(crate) fn within(most: Duration, arguments: &[&str]) -> Result<String> {
     let seconds = most.as_secs().to_string();
-    run("timeout", &[&[&seconds, "vx"], arguments].concat())
-        .with_context(|| format!("vx {} did not end well within {seconds} s", arguments[..2.min(arguments.len())].join(" ")))
+    run("timeout", &[&[&seconds, "vx"], arguments].concat()).with_context(|| {
+        format!("vx {} did not end well within {seconds} s", arguments[..2.min(arguments.len())].join(" "))
+    })
 }
 
 pub(crate) fn vx(arguments: &[&str]) -> Result<Value> {
@@ -112,9 +117,13 @@ fn chain(record: &Value, machine: &str) -> Result<Chain> {
         bail!("the machine's memory lies in {} regions; lifeboat backs up machines with one", regions.len());
     };
     ensure!(region["at"].as_u64() == Some(0), "the machine's memory does not begin at 0");
-    ensure!(region["unsure"].as_bool() != Some(true), "virtax itself is not sure of the layers of this machine's memory");
+    ensure!(
+        region["unsure"].as_bool() != Some(true),
+        "virtax itself is not sure of the layers of this machine's memory"
+    );
     let names = region["under"].as_array().context("the record names no layers")?;
-    let under = names.iter().map(|name| Ok(name.as_str().context("a strange layer")?.to_owned())).collect::<Result<_>>()?;
+    let under =
+        names.iter().map(|name| Ok(name.as_str().context("a strange layer")?.to_owned())).collect::<Result<_>>()?;
     Ok(Chain { size: region["size"].as_u64().context("the record says no size")?, under, own: text(region, "own")? })
 }
 
@@ -152,7 +161,8 @@ const SPARE: u64 = 2 << 30;
 /// Every freeze leaves each disk that was written to with one more layer, of a segment at least, and virtax merges those
 /// of memory but not those of disks. At the end of the pool a machine paused for a backup could not go on.
 fn room(pool: &Value, disks: usize, freezes: u64) -> Result<u64> {
-    let bytes = |of: &Value, key: &str| of[key].as_u64().with_context(|| format!("virtax does not say the {key} of its pool"));
+    let bytes =
+        |of: &Value, key: &str| of[key].as_u64().with_context(|| format!("virtax does not say the {key} of its pool"));
     let mut free = 0;
     for volume in pool["volumes"].as_array().context("virtax names no volumes of its pool")? {
         free += bytes(volume, "size")?.saturating_sub(bytes(volume, "used")?);
@@ -165,7 +175,8 @@ fn room(pool: &Value, disks: usize, freezes: u64) -> Result<u64> {
 /// The frozen layers of a disk from the bottom up, and how many segments of the pool each has. A new copy of a disk may have
 /// a live layer as well, to which nobody has written.
 fn layers(said: &str, copy: bool) -> Result<Vec<(String, usize)>> {
-    let rows = said.lines().skip_while(|line| !line.starts_with("LAYER")).skip(1).filter(|line| !line.trim().is_empty());
+    let rows =
+        said.lines().skip_while(|line| !line.starts_with("LAYER")).skip(1).filter(|line| !line.trim().is_empty());
     let mut found = Vec::new();
     let mut live = false;
     for row in rows {
@@ -219,7 +230,8 @@ fn describe(id: &str, point: &Value) -> Result<Described> {
         }
     }
     let processors = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-    let model = processors.lines().find_map(|line| line.strip_prefix("model name")?.split_once(": ")).unwrap_or_default();
+    let model =
+        processors.lines().find_map(|line| line.strip_prefix("model name")?.split_once(": ")).unwrap_or_default();
     let ran_on = format!("{} on {}", run("vx", &["version"])?.trim(), model.1);
     Ok(Described { machine, disks, networks, ran_on })
 }
@@ -290,7 +302,9 @@ impl Virtax {
                 continue;
             }
             let why = match self.chain(&text(machine, "id")?) {
-                _ if phase != "running" && phase != "paused" => format!("it is {phase}; machines that run, are paused or are switched off are backed up"),
+                _ if phase != "running" && phase != "paused" => {
+                    format!("it is {phase}; machines that run, are paused or are switched off are backed up")
+                }
                 Err(error) => format!("{error:#}"),
                 Ok(_) => {
                     machines.push(machine);
@@ -304,7 +318,9 @@ impl Virtax {
         for (name, machine) in off {
             match copy(machine) {
                 Ok(copies) => still_off.push((name, machine, copies)),
-                Err(error) => left_out.push((format!("the machine {name}, which is switched off"), format!("{error:#}"))),
+                Err(error) => {
+                    left_out.push((format!("the machine {name}, which is switched off"), format!("{error:#}")))
+                }
             }
         }
         ensure!(!machines.is_empty() || !still_off.is_empty(), "there is no machine here to back up");
@@ -312,7 +328,14 @@ impl Virtax {
             let pool = Pool::open(pool)?;
             let off = self.switched_off(still_off, &pool, &mut left_out);
             ensure!(!off.is_empty(), "no machine here could be backed up: {left_out:?}");
-            return Ok(Moment { machines: Vec::new(), off, left_out, pool, held_still: Duration::ZERO, more: u64::MAX });
+            return Ok(Moment {
+                machines: Vec::new(),
+                off,
+                left_out,
+                pool,
+                held_still: Duration::ZERO,
+                more: u64::MAX,
+            });
         }
         // Virtax stores a capture faster the less was written since the one before, and a machine that is paused waits for
         // part of that. The first of these stores most of it, the second what was written during the first. Right after
@@ -323,8 +346,11 @@ impl Virtax {
         let disks = machines.iter().flat_map(|machine| machine["shape"]["devices"].as_array().into_iter().flatten());
         let disks = disks.filter(|device| device["disk"].is_string()).count();
         let more = room(&vx(&["cluster", "pool", "--json"])?, disks, u64::try_from(before)? + 1)?;
-        ensure!(more > 0, "virtax's pool is nearly full, so nothing was paused and nothing is backed up: each backup keeps at least \
-            64 MiB of it for every disk that was written to. Free some of it (README, \"What it costs\")");
+        ensure!(
+            more > 0,
+            "virtax's pool is nearly full, so nothing was paused and nothing is backed up: each backup keeps at least \
+            64 MiB of it for every disk that was written to. Free some of it (README, \"What it costs\")"
+        );
         for _ in 0..before {
             for begun in together(&machines, |machine| self.begin(machine))? {
                 begun.wait(PATIENCE)?;
@@ -411,12 +437,19 @@ impl Virtax {
 
     /// What the machines that are switched off are made of, once their disks are copied. One of which that cannot be said
     /// does not keep the others from being backed up.
-    fn switched_off(&self, all: Vec<Off>, pool: &Pool, left_out: &mut Vec<(String, String)>) -> Vec<(Vec<Copied>, Wanted)> {
+    fn switched_off(
+        &self,
+        all: Vec<Off>,
+        pool: &Pool,
+        left_out: &mut Vec<(String, String)>,
+    ) -> Vec<(Vec<Copied>, Wanted)> {
         let mut found = Vec::new();
         for (name, machine, copies) in all {
             match self.wanted_off(&name, machine, &copies, pool) {
                 Ok(wanted) => found.push((copies.into_iter().map(|(_, copy)| copy).collect(), wanted)),
-                Err(error) => left_out.push((format!("the machine {name}, which is switched off"), format!("{error:#}"))),
+                Err(error) => {
+                    left_out.push((format!("the machine {name}, which is switched off"), format!("{error:#}")))
+                }
             }
         }
         found
@@ -424,7 +457,10 @@ impl Virtax {
 
     fn wanted_off(&self, name: &str, machine: &Value, copies: &[(String, Copied)], pool: &Pool) -> Result<Wanted> {
         let id = text(machine, "id")?;
-        let disks = copies.iter().map(|(block, copy)| self.frozen(block.clone(), &copy.0, pool, true)).collect::<Result<_>>()?;
+        let disks = copies
+            .iter()
+            .map(|(block, copy)| self.frozen(block.clone(), &copy.0, pool, true))
+            .collect::<Result<_>>()?;
         let mut described = describe(&id, machine)?;
         // It may have been switched on since; its disks were copied while it was off.
         described.machine["phase"] = machine["phase"].clone();
@@ -612,7 +648,8 @@ mod tests {
     #[test]
     fn the_room_in_the_pool_is_counted_in_backups() {
         let gib = 1u64 << 30;
-        let pool = |used: u64| serde_json::json!({"reserve": 15 * gib, "volumes": [{"size": 60 * gib, "used": used * gib}]});
+        let pool =
+            |used: u64| serde_json::json!({"reserve": 15 * gib, "volumes": [{"size": 60 * gib, "used": used * gib}]});
         assert_eq!(room(&pool(20), 4, 1).unwrap(), (25 * gib - SPARE) / (4 * SEGMENT));
         assert_eq!(room(&pool(20), 4, 2).unwrap(), (25 * gib - SPARE) / (8 * SEGMENT));
         assert_eq!(room(&pool(45), 4, 1).unwrap(), 0);
@@ -629,7 +666,9 @@ mod tests {
         let alive = |process| process == 7;
         assert!(left_behind("lifeboat-passing-8", alive));
         assert!(!left_behind("lifeboat-passing-7", alive), "it is at work");
-        for name in ["", "lifeboat", "lifeboat-passing-", "lifeboat-passing-x", "before-upgrade", "my lifeboat-passing-8"] {
+        for name in
+            ["", "lifeboat", "lifeboat-passing-", "lifeboat-passing-x", "before-upgrade", "my lifeboat-passing-8"]
+        {
             assert!(!left_behind(name, alive), "{name} is somebody's own");
         }
     }
@@ -670,14 +709,20 @@ mod tests {
 
     #[test]
     fn a_disk_with_a_layer_that_is_not_whole_is_refused() {
-        let of = |rows: &str, copy: bool| layers(&format!("DISK\td\nOPEN\t-\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n{rows}"), copy);
+        let of = |rows: &str, copy: bool| {
+            layers(&format!("DISK\td\nOPEN\t-\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n{rows}"), copy)
+        };
         let said = |rows: &str| of(rows, false);
         assert_eq!(said("a\tfrozen\tyes\t2\nb\tfrozen\tyes\t1\n").unwrap(), [("a".into(), 2), ("b".into(), 1)]);
         assert!(said("a\tfrozen\tno\t2\n").is_err());
         assert!(said("a\tlive\t-\t1\n").is_err());
         assert!(said("").is_err());
         assert!(said("a\tfrozen\tyes\t2\nb\tlive\t-\t0\n").is_err());
-        assert_eq!(of("a\tfrozen\tyes\t2\nb\tlive\t-\t0\n", true).unwrap(), [("a".into(), 2)], "a copy nobody wrote to");
+        assert_eq!(
+            of("a\tfrozen\tyes\t2\nb\tlive\t-\t0\n", true).unwrap(),
+            [("a".into(), 2)],
+            "a copy nobody wrote to"
+        );
         assert!(of("a\tfrozen\tyes\t2\nb\tlive\t-\t1\n", true).is_err(), "somebody wrote to the copy");
         assert!(of("a\tfrozen\tno\t2\nb\tlive\t-\t0\n", true).is_err());
     }

@@ -468,7 +468,9 @@ impl Store {
                 read => read.map(Some).map_err(Into::into),
             },
         };
-        let sealed = read.with_context(|| format!("{} cannot be read", what()))?.with_context(|| format!("{} is missing", what()))?;
+        let sealed = read
+            .with_context(|| format!("{} cannot be read", what()))?
+            .with_context(|| format!("{} is missing", what()))?;
         ensure!(sealed.len() >= AROUND && sealed.starts_with(MAGIC), "{} is damaged", what());
         let (nonce, sealed) = sealed[MAGIC.len()..].split_at(NONCE);
         let packed = self
@@ -505,7 +507,9 @@ impl Store {
                 [one] => vec![self.get_named(kind, one)],
                 _ => std::thread::scope(|scope| {
                     let all: Vec<_> = some.iter().map(|id| scope.spawn(|| self.get_named(kind, id))).collect();
-                    let ended = |one: std::thread::ScopedJoinHandle<'_, _>| one.join().unwrap_or_else(|_| bail!("reading failed"));
+                    let ended = |one: std::thread::ScopedJoinHandle<'_, _>| {
+                        one.join().unwrap_or_else(|_| bail!("reading failed"))
+                    };
                     all.into_iter().map(ended).collect()
                 }),
             };
@@ -582,7 +586,9 @@ impl Store {
             Place::Bucket(remote) => {
                 let begins = format!("{}/", kind.folder());
                 let all = remote.bucket.list(&begins)?.into_iter();
-                return all.map(|(name, _)| Ok(name.strip_prefix(&begins).context("a strange name in the bucket")?.to_owned())).collect();
+                return all
+                    .map(|(name, _)| Ok(name.strip_prefix(&begins).context("a strange name in the bucket")?.to_owned()))
+                    .collect();
             }
         };
         for entry in fs::read_dir(folder.join(kind.folder()))? {

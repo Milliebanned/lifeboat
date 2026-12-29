@@ -161,7 +161,8 @@ fn a_restore_from_a_changed_store_is_right_or_refused_and_leaves_nothing_half_do
         fs::write(&object, sound).unwrap();
     }
     assert!(refused > 5);
-    let left = fs::read_dir(place.dir.path()).unwrap().filter_map(|entry| entry.unwrap().file_name().into_string().ok());
+    let left =
+        fs::read_dir(place.dir.path()).unwrap().filter_map(|entry| entry.unwrap().file_name().into_string().ok());
     assert_eq!(left.filter(|name| name.contains(".part-")).count(), 0);
 }
 
@@ -343,7 +344,8 @@ fn a_whole_server_cannot_be_changed_unnoticed() {
     let [_, server] = two_servers(&place);
     let read = || Server::open(&place.store(), &server.name).and_then(|it| it.backups(&place.store())).map(|_| ());
     let objects = place.objects();
-    let objects: Vec<_> = objects.iter().filter(|it| ["servers", "backups"].contains(&kind(it, &place).as_str())).collect();
+    let objects: Vec<_> =
+        objects.iter().filter(|it| ["servers", "backups"].contains(&kind(it, &place).as_str())).collect();
     assert_eq!(objects.len(), 6);
     read().unwrap();
     // The other server's backups are not this one's: only the record that this one follows is.

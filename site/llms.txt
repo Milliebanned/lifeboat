@@ -1,6 +1,6 @@
 # Lifeboat
 
-> Your server died. Your AI agent brought it back. Off-site backup and recovery for virtax: every machine comes back on a new server, still running. For AI agents that look after servers, and for the people who own them.
+> Lifeboat allows AI agents, and the people they work for, to back up a whole virtax server somewhere else, prove that the backup works, and bring every machine back on a new server, still running.
 
 Source: https://github.com/Milliebanned/lifeboat
 
@@ -8,9 +8,9 @@ Pages: [What Lifeboat is](https://lifeboat.milliebanned.xyz/docs/index.html), [I
 
 ## What Lifeboat is
 
-It keeps a copy of a whole virtax server somewhere else. When the server dies, your AI agent or you bring it back on a new one, still running.
+Lifeboat allows your AI agent and you to back up a whole virtax server somewhere else, test that the backup works, and, when the server dies, bring every machine back on a new one, still running.
 
-virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat takes every machine off the server, encrypted, to a folder or an S3 bucket of yours.
+virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat carries every machine off the server, encrypted, to a folder or an S3 bucket of yours.
 
 When you bring them back, they do not start from zero. Each machine gets its memory, disks and processor state, so its programs go on where they were, and connections between the machines are still open.
 
@@ -22,7 +22,7 @@ When you bring them back, they do not start from zero. Each machine gets its mem
 
 ### What you need
 
-- A server with virtax 0.1.23 or newer on x86-64 Linux, with `vx` set up, and root
+- A server with virtax 0.1.23 or newer on x86-64 Linux, and root on it
 - A place for the backups: an S3 bucket, or a folder that is not on this server
 - A safe place for one key file. Without the key, nobody can read the backups, you included
 
@@ -40,9 +40,22 @@ When you bring them back, they do not start from zero. Each machine gets its mem
 
 From nothing to a backup that has been started and proved.
 
-### Install it
+### Set up vx on the server
 
-On the virtax server, as root. This downloads the newest release, checks its SHA-256, and puts one program in `/usr/local/bin`.
+virtax’s guide puts its command, `vx`, on your own computer. Lifeboat runs on the server, so it is needed there too. As root on the server:
+
+```
+curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | VIRTAX_INSTALL_DIR=/usr/local/bin sh
+export VIRTAX_API=203.0.113.10
+export VIRTAX_API_KEY=...
+vx machine list
+```
+
+`VIRTAX_API` is your server’s address. The key is in the file `.virtax-state/api-key`, in the folder where you ran `virtax-install`. When the last line lists your machines, or an empty table, all is ready.
+
+### Install Lifeboat
+
+Still as root. This downloads the newest release, checks its SHA-256, and puts one program in `/usr/local/bin`.
 
 ```
 curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh
@@ -69,7 +82,7 @@ Leave out `AWS_ENDPOINT_URL` for Amazon’s own S3, and set your region. For a f
 LIFEBOAT_STORE=/mnt/elsewhere/backups
 ```
 
-`VIRTAX_API` and `VIRTAX_API_KEY` are what `vx` uses to reach your cluster. Then let only root read the file, and load it:
+`VIRTAX_API` and `VIRTAX_API_KEY` are the two from the first step. Then let only root read the file, and load it:
 
 ```
 chmod 600 /etc/lifeboat.env
@@ -160,9 +173,9 @@ vx machine update db --label "lifeboat.check=pg_isready -U postgres"
 Your server is gone. This is what you do.
 
 ### Before you start
-- A new server with virtax 0.1.23 or newer, and `vx` set up. Take the same model of processor if you can
+- A new server with virtax 0.1.23 or newer, and `vx` on it. Take the same model of processor if you can
 - Lifeboat on it: the same install line
-- Your key file, and `/etc/lifeboat.env` with the same store
+- Your key file, and the same `/etc/lifeboat.env`. Only `VIRTAX_API` and `VIRTAX_API_KEY` are the new server’s own
 
 Would you rather let an AI agent do it? Connect it to the new server and tell it that the old one died.
 
@@ -235,7 +248,7 @@ For other agents, the same as a configuration file:
 
 ### When the server is lost
 
-Get a new server with virtax, put Lifeboat, your key file and the same `/etc/lifeboat.env` on it (what you need), and connect your agent to it. This time, allow it to restore:
+Get a new server with virtax, put Lifeboat, your key file and the same `/etc/lifeboat.env` on it (what you need), and connect your agent to it. Only `VIRTAX_API` and `VIRTAX_API_KEY` are the new server’s own. This time, allow it to restore:
 
 ```
 claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'
@@ -308,7 +321,7 @@ Every command and setting. lifeboat help COMMAND says the same on your server.
 | `LIFEBOAT_STORE` | Where backups go: a folder or `s3://bucket/folder`. Also `--store` |
 | `LIFEBOAT_KEY` | The key file. Also `--key` |
 | `AWS_ACCESS_KEY_ID` `AWS_SECRET_ACCESS_KEY` `AWS_REGION` `AWS_ENDPOINT_URL` | Only for a bucket |
-| `VIRTAX_API` `VIRTAX_API_KEY` | How `vx` reaches your cluster |
+| `VIRTAX_API` `VIRTAX_API_KEY` | Your server’s address, and the key from `.virtax-state/api-key` |
 
 ### Restoring without the internet
 

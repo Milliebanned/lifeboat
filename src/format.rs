@@ -201,7 +201,8 @@ impl MemoryHead {
     pub fn index(&self, body: &[u8]) -> Result<(Vec<(u64, u64)>, Vec<u32>)> {
         ensure!(crc32c::crc32c(body) == self.crc, "a memory index does not match its checksum");
         let (runs, sums) = body.split_at(usize::try_from(self.runs)? * 16);
-        let runs: Vec<_> = runs.chunks_exact(16).map(|run| Ok((u64_at(run, 0)?, u64_at(run, 8)?))).collect::<Result<_>>()?;
+        let runs: Vec<_> =
+            runs.chunks_exact(16).map(|run| Ok((u64_at(run, 0)?, u64_at(run, 8)?))).collect::<Result<_>>()?;
         ensure!(runs.iter().map(|(_, size)| size).sum::<u64>() == self.data, "a memory index does not match its data");
         Ok((runs, sums.chunks_exact(4).map(|sum| u32_at(sum, 0)).collect::<Result<_>>()?))
     }

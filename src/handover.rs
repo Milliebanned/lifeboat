@@ -158,7 +158,12 @@ impl Handover {
             let left = until.saturating_duration_since(Instant::now());
             crate::go_on()?;
             ensure!(!left.is_zero(), "virtax did not start the machine in {} s", most.as_secs());
-            done = self.shared.told.wait_timeout(done, left.min(Duration::from_millis(200))).unwrap_or_else(PoisonError::into_inner).0;
+            done = self
+                .shared
+                .told
+                .wait_timeout(done, left.min(Duration::from_millis(200)))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
     }
 }
@@ -196,7 +201,9 @@ fn stand_at_all(folder: &Path, at: &mut HashSet<PathBuf>, shared: &Arc<Shared>) 
 /// Whether the monitor with this socket has a machine: it then holds a virtual processor.
 fn runs_a_machine(socket: &Path) -> bool {
     let Some(socket) = socket.to_str() else { return true };
-    let monitor = |process: &Path| fs::read(process.join("cmdline")).is_ok_and(|said| String::from_utf8_lossy(&said).contains(socket));
+    let monitor = |process: &Path| {
+        fs::read(process.join("cmdline")).is_ok_and(|said| String::from_utf8_lossy(&said).contains(socket))
+    };
     let holds = |process: &Path| {
         let mut open = fs::read_dir(process.join("fd")).into_iter().flatten().flatten();
         open.any(|one| fs::read_link(one.path()).is_ok_and(|to| to.to_string_lossy().contains("kvm-vcpu")))
@@ -212,7 +219,11 @@ fn stand_at(path: &Path, shared: &Arc<Shared>) -> Result<()> {
     let listener = UnixListener::bind(&making)?;
     listener.set_nonblocking(true)?;
     // The tests of this file have no program that could listen for them; tests/listener.rs tries it.
-    let mut listens = if cfg!(test) { None } else { Some(listen_apart(Path::new("/proc/self/exe"), &listener, who_listens(&real)?, WORKER)?) };
+    let mut listens = if cfg!(test) {
+        None
+    } else {
+        Some(listen_apart(Path::new("/proc/self/exe"), &listener, who_listens(&real)?, WORKER)?)
+    };
     // In one step: whoever connects finds the monitor or this, and never nothing.
     fs::rename(&making, path)?;
     let shared = shared.clone();
@@ -281,7 +292,11 @@ pub fn listen_apart(program: &Path, listener: &UnixListener, monitor: i32, worke
 pub fn listen_for(monitor: i32, worker: &str) -> Result<()> {
     let monitor = Pid::from_raw(monitor).context("no such process")?;
     let whose = rustix::process::getppid();
-    let mut told = SignalsInfo::<WithOrigin>::new([signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP])?;
+    let mut told = SignalsInfo::<WithOrigin>::new([
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGHUP,
+    ])?;
     // Linux keeps for each socket who called this last, and tells whoever connects.
     rustix::net::listen(std::io::stdin(), 128)?;
     std::io::stdout().write_all(b"!")?;
@@ -600,7 +615,8 @@ mod tests {
     fn a_machine_that_could_not_go_on_starts_anew_only_when_that_was_asked_for() {
         for or_fresh in [false, true] {
             let scene = scene();
-            let handover = Handover::stand(scene.dir.path(), "dsk_ours", Saved { or_fresh, ..saved(&scene, false) }).unwrap();
+            let handover =
+                Handover::stand(scene.dir.path(), "dsk_ours", Saved { or_fresh, ..saved(&scene, false) }).unwrap();
             let (_worker, mut monitor) = connected(&scene, &[data(1, END, &grpc(&take("dsk_ours")))]);
             assert!(received(&mut monitor, 1).unwrap().len() > 40_000);
             handover.wait(Duration::from_secs(5)).unwrap();
@@ -617,7 +633,10 @@ mod tests {
             let _ = monitor.set_read_timeout(Some(Duration::from_secs(5)));
             let heard = received(&mut monitor, 1);
             assert_eq!(heard.is_ok(), or_fresh);
-            assert!(heard.is_err() || heard.unwrap() == grpc(&take("dsk_ours")), "as virtax asked for it, with no old state");
+            assert!(
+                heard.is_err() || heard.unwrap() == grpc(&take("dsk_ours")),
+                "as virtax asked for it, with no old state"
+            );
         }
     }
 

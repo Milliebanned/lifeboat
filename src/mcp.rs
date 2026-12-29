@@ -42,7 +42,9 @@ fn command(tool: &str, with: &Value, restores: bool) -> Result<Vec<String>> {
         "backup" => &["machine"],
         "prove" | "verify" => &["backup"],
         "restore" if restores => &["backup", "name", "or_fresh"],
-        "restore" => anyhow::bail!("restoring is not allowed here: it is when lifeboat mcp is started with --allow-restore"),
+        "restore" => {
+            anyhow::bail!("restoring is not allowed here: it is when lifeboat mcp is started with --allow-restore")
+        }
         _ => anyhow::bail!("there is no tool {tool}"),
     };
     if let Some(strange) = with.as_object().and_then(|with| with.keys().find(|key| !known.contains(&key.as_str()))) {
@@ -69,16 +71,38 @@ fn tools(restores: bool) -> Value {
             "annotations": {"title": title, "readOnlyHint": reads, "destructiveHint": false, "openWorldHint": false}})
     };
     let mut all = vec![
-        tool("list", "List backups", "All backups in the store, the oldest first, and whether each backup of the whole \
-            server was proved to come back.", json!({}), true),
-        tool("backup", "Back up now", "Back up every machine of this server, those that run at one moment, or only one. Those that \
+        tool(
+            "list",
+            "List backups",
+            "All backups in the store, the oldest first, and whether each backup of the whole \
+            server was proved to come back.",
+            json!({}),
+            true,
+        ),
+        tool(
+            "backup",
+            "Back up now",
+            "Back up every machine of this server, those that run at one moment, or only one. Those that \
             run are paused together for a fraction of a second; one alone is not paused.",
-            json!({"machine": text("Only this machine: its name or id. Leave it out for the whole server.")}), false),
-        tool("prove", "Prove a backup", "Start a copy of a backup, cut off from the real machines and the internet, see \
+            json!({"machine": text("Only this machine: its name or id. Leave it out for the whole server.")}),
+            false,
+        ),
+        tool(
+            "prove",
+            "Prove a backup",
+            "Start a copy of a backup, cut off from the real machines and the internet, see \
             whether it goes on, and remove it again. Takes some 15 seconds or more, and room on this server for the copies.",
-            json!({"backup": text("The backup, or a machine's name for its newest. Leave it out for the newest of the whole server.")}), false),
-        tool("verify", "Check a backup", "Read all of a backup back and say whether anything is missing or was changed. \
-            Without a name it reads every backup, which can take long.", json!({"backup": text("The backup, or a machine's name for its newest.")}), true),
+            json!({"backup": text("The backup, or a machine's name for its newest. Leave it out for the newest of the whole server.")}),
+            false,
+        ),
+        tool(
+            "verify",
+            "Check a backup",
+            "Read all of a backup back and say whether anything is missing or was changed. \
+            Without a name it reads every backup, which can take long.",
+            json!({"backup": text("The backup, or a machine's name for its newest.")}),
+            true,
+        ),
     ];
     if restores {
         all.push(tool("restore", "Restore", "Make a whole server, or one machine, run again on this server. Machines that \
@@ -136,7 +160,9 @@ pub fn serve(input: impl BufRead, mut output: impl Write, restores: bool) -> Res
         }
         let said = match serde_json::from_str(&line) {
             Ok(message) => answer(&message, restores, &mut lifeboat),
-            Err(_) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "that is no JSON"}})),
+            Err(_) => {
+                Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "that is no JSON"}}))
+            }
         };
         if let Some(said) = said {
             writeln!(output, "{said}")?;
@@ -169,10 +195,18 @@ mod tests {
     fn an_agent_is_greeted_and_told_the_tools() {
         let (said, _) = ask("initialize", json!({"protocolVersion": "2025-03-26"}), false);
         assert_eq!((&said["id"], &said["result"]["protocolVersion"]), (&json!(7), &json!("2025-03-26")));
-        assert_eq!(ask("initialize", json!({"protocolVersion": "1999"}), false).0["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(
+            ask("initialize", json!({"protocolVersion": "1999"}), false).0["result"]["protocolVersion"],
+            "2025-06-18"
+        );
         let names = |restores| {
             let said = ask("tools/list", json!({}), restores).0;
-            said["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+            said["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
         };
         assert_eq!(names(false), ["list", "backup", "prove", "verify"]);
         assert_eq!(names(true), ["list", "backup", "prove", "verify", "restore"]);

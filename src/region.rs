@@ -68,10 +68,13 @@ impl Region {
     ///
     /// When there is not exactly one.
     pub fn of(memory: &str) -> Result<Self> {
-        let device = File::options().read(true).write(true).open(DEVICE).with_context(|| format!("cannot open {DEVICE}"))?;
-        let nothing = Listed { region: [0; 64], own: [0; 64], memory: [0; 64], size: 0, held: 0, away: 0, taken: 0, mapped: 0 };
+        let device =
+            File::options().read(true).write(true).open(DEVICE).with_context(|| format!("cannot open {DEVICE}"))?;
+        let nothing =
+            Listed { region: [0; 64], own: [0; 64], memory: [0; 64], size: 0, held: 0, away: 0, taken: 0, mapped: 0 };
         let mut entries = vec![nothing; MOST];
-        let mut asked = Regions { entries: entries.as_mut_ptr() as u64, capacity: MOST as u64, from: 0, count: 0, total: 0 };
+        let mut asked =
+            Regions { entries: entries.as_mut_ptr() as u64, capacity: MOST as u64, from: 0, count: 0, total: 0 };
         call(&device, 16, &mut asked)?;
         ensure!(asked.total <= MOST as u64, "this server has too many regions of memory");
         let count = usize::try_from(asked.count)?.min(MOST);
@@ -94,7 +97,11 @@ impl Region {
         let mut asked =
             Write { region: self.name, from, size, buffer: bytes.as_ptr() as u64, written: 0, failure: 0, reserved: 0 };
         call(&self.device, 15, &mut asked)?;
-        ensure!(asked.failure == 0 && asked.written == size, "virtax's host module took {} of {size} bytes", asked.written);
+        ensure!(
+            asked.failure == 0 && asked.written == size,
+            "virtax's host module took {} of {size} bytes",
+            asked.written
+        );
         Ok(())
     }
 }

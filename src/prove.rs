@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::backup::Backup;
-use crate::restore::{Made, PROOF, Restored, Wanted, alone, clear, helper_disk, hindered, inside, networks, phase, prepare};
+use crate::restore::{
+    Made, PROOF, Restored, Wanted, alone, clear, helper_disk, hindered, inside, networks, phase, prepare,
+};
 use crate::server::{contents, side_by_side};
 use crate::store::{Id, Kind, Store};
 use crate::virtax::run;
@@ -83,7 +85,10 @@ impl Proof {
             return Ok(None);
         }
         let proof: Self = serde_json::from_slice(&store.get(Kind::Proof, of)?)?;
-        ensure!(proof.of == of && proof.contents == contents(store, kind, of)?, "the proof of {of} is of another backup");
+        ensure!(
+            proof.of == of && proof.contents == contents(store, kind, of)?,
+            "the proof of {of} is of another backup"
+        );
         Ok(Some(proof))
     }
 }
@@ -133,7 +138,14 @@ fn disguised(backup: &Backup) -> Backup {
 /// # Errors
 ///
 /// When it could not be tried. What went wrong with a copy is in the answer.
-pub fn prove(store: &Store, kind: Kind, of: &str, backups: &[Backup], work: &Path, helpers: &[String]) -> Result<Proof> {
+pub fn prove(
+    store: &Store,
+    kind: Kind,
+    of: &str,
+    backups: &[Backup],
+    work: &Path,
+    helpers: &[String],
+) -> Result<Proof> {
     let since = Instant::now();
     let _alone = alone()?;
     clear(work)?;
@@ -153,7 +165,13 @@ pub fn prove(store: &Store, kind: Kind, of: &str, backups: &[Backup], work: &Pat
     let source = helper_disk(helpers, &mut helper)?;
     let prepared = side_by_side(copies.iter().zip(looked).collect(), |(copy, machine)| {
         let name = Some(format!("{PROOF}{}-{}", std::process::id(), copy.machine_name));
-        prepare(store, copy, machine?, &Wanted { name, work: work.to_owned(), helpers: Vec::new(), or_fresh: false }, &source)
+        prepare(
+            store,
+            copy,
+            machine?,
+            &Wanted { name, work: work.to_owned(), helpers: Vec::new(), or_fresh: false },
+            &source,
+        )
     });
     drop(helper);
     let running: Vec<Result<(Restored, Made)>> = prepared.into_iter().map(|one| one?.start()).collect();
@@ -165,7 +183,12 @@ pub fn prove(store: &Store, kind: Kind, of: &str, backups: &[Backup], work: &Pat
             Err(error) => Err(anyhow!("{error:#}")),
         };
         let trouble = seen.err().map(|error| format!("{error:#}"));
-        Shown { machine: backup.machine_name.clone(), checked: check.is_some() && copy.is_ok() && !backup.off(), off: backup.off(), trouble }
+        Shown {
+            machine: backup.machine_name.clone(),
+            checked: check.is_some() && copy.is_ok() && !backup.off(),
+            off: backup.off(),
+            trouble,
+        }
     };
     let shown = side_by_side(backups.iter().zip(&running).collect(), look);
     drop(running);
@@ -188,7 +211,8 @@ fn goes_on(copy: &Restored, check: Option<&str>) -> Result<()> {
         match inside(&copy.id, 10, check, |_| Ok(())) {
             Ok(_) => break,
             Err(error) if Instant::now() > until => {
-                return Err(error).with_context(|| format!("its owner's check did not succeed within {} s", PATIENCE.as_secs()));
+                return Err(error)
+                    .with_context(|| format!("its owner's check did not succeed within {} s", PATIENCE.as_secs()));
             }
             Err(_) => sleep(Duration::from_millis(500)),
         }
@@ -205,7 +229,9 @@ mod tests {
     #[test]
     fn only_lifeboats_own_machines_are_passing() {
         assert!(passing("lifeboat-proof-12-db") && passing("lifeboat-helper-12"));
-        for name in ["db", "lifeboat", "lifeboat-proof", "lifeboat-proof-", "lifeboat-proof-reading", "my-lifeboat-proof-12"] {
+        for name in
+            ["db", "lifeboat", "lifeboat-proof", "lifeboat-proof-", "lifeboat-proof-reading", "my-lifeboat-proof-12"]
+        {
             assert!(!passing(name), "{name} is somebody's own, and must be backed up");
         }
     }

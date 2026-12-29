@@ -31,7 +31,8 @@ root "$(block 'chmod 600 /etc/lifeboat.env')"
 say "By hand"
 make=$(block 'a machine that counts' | sed -n '/^# a machine that counts/,/^# back it up/p')
 root "$load; $make"
-root "$load; $(block 'every machine, public ports and host names'); lifeboat verify counter; lifeboat extract counter --to /root/files; ls -la /root/files" | tee hand.log
+root "$load; $(block 'every machine, public ports and host names')
+lifeboat verify counter; lifeboat extract counter --to /root/files; ls -la /root/files" | tee hand.log
 grep -q '^good  counter' hand.log; root '[ "$(stat -c %a /root/files)" = 700 ]; rm -r /root/files'
 
 say "As a service, with vx only where virtax's installer puts it without being told"

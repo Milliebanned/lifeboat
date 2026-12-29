@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::backup::Backup;
-use crate::restore::{Made, Prepared, READY, Restored, UNFINISHED, Wanted, alone, clear, helper_disk, marks, networks, only, prepare, refuse};
+use crate::restore::{
+    Made, Prepared, READY, Restored, UNFINISHED, Wanted, alone, clear, helper_disk, marks, networks, only, prepare,
+    refuse,
+};
 use crate::store::{Id, Kind, Store};
 use crate::virtax::{listed, text, vx};
 
@@ -65,7 +68,11 @@ impl Outside {
             let mut devices = machines.iter().flat_map(|it| it["shape"]["devices"].as_array().into_iter().flatten());
             devices.any(|device| device["disk"] == disk["id"])
         };
-        let lifeboats = |disk: &Value| disk["name"].as_str().is_some_and(|name| name == READY || crate::prove::passing(name) || name.starts_with(crate::virtax::PASSING));
+        let lifeboats = |disk: &Value| {
+            disk["name"].as_str().is_some_and(|name| {
+                name == READY || crate::prove::passing(name) || name.starts_with(crate::virtax::PASSING)
+            })
+        };
         // The disks of points are frozen; they are no machine's loss. Nor are lifeboat's own.
         for disk in all(&["disk"])?.iter().filter(|disk| disk["frozen"] != true && !lifeboats(disk) && !used(disk)) {
             let name = text(disk, "name").or_else(|_| text(disk, "id"))?;
@@ -103,7 +110,8 @@ impl Server {
         let server: Self = serde_json::from_slice(&store.get(Kind::Server, name)?)?;
         ensure!(server.name == name, "the server's backup {name} calls itself {}", server.name);
         if let Some((before, id)) = &server.before {
-            let same = contents(store, Kind::Server, before).with_context(|| format!("{name} follows {before}"))? == *id;
+            let same =
+                contents(store, Kind::Server, before).with_context(|| format!("{name} follows {before}"))? == *id;
             ensure!(same, "{before} is not the backup of the server that {name} follows");
         }
         Ok(server)
@@ -116,7 +124,11 @@ impl Server {
     /// When one is missing or is another.
     pub fn backups(&self, store: &Store) -> Result<Vec<Backup>> {
         let one = |(name, id): &(String, Id)| {
-            ensure!(contents(store, Kind::Backup, name)? == *id, "backup {name} is not the one that belongs to {}", self.name);
+            ensure!(
+                contents(store, Kind::Backup, name)? == *id,
+                "backup {name} is not the one that belongs to {}",
+                self.name
+            );
             Backup::open(store, name)
         };
         self.machines.iter().map(one).collect()
@@ -154,7 +166,9 @@ fn twin(ours: &Value, here: &Value) -> Option<Came> {
     Some(match phase.as_str() {
         "running" | "paused" => Came::Here(id),
         "stopped" if ours["phase"] == "stopped" => Came::Here(id),
-        _ => Came::Not(anyhow::anyhow!("a machine of that name is here already and is {phase}: start it with `vx machine start {id}`, or remove it and run this again")),
+        _ => Came::Not(anyhow::anyhow!(
+            "a machine of that name is here already and is {phase}: start it with `vx machine start {id}`, or remove it and run this again"
+        )),
     })
 }
 
@@ -172,14 +186,18 @@ pub fn restore(store: &Store, server: &Server, wanted: &Wanted) -> Result<Whole>
     let here = vx(&["machine", "list", "--json"])?;
     let mut made = Made::default();
     // The networks are made one after another: two machines in one network find the same.
-    let looked: Vec<_> = backups.iter().map(|backup| {
-        let mut machine = backup.described.machine.clone();
-        if let Some(twin) = twin(&machine, &here) {
-            return Err(twin);
-        }
-        let ready = refuse(backup, &here).and_then(|()| networks(&mut machine, &backup.described.networks, &mut made));
-        ready.map(|()| machine).map_err(Came::Not)
-    }).collect();
+    let looked: Vec<_> = backups
+        .iter()
+        .map(|backup| {
+            let mut machine = backup.described.machine.clone();
+            if let Some(twin) = twin(&machine, &here) {
+                return Err(twin);
+            }
+            let ready =
+                refuse(backup, &here).and_then(|()| networks(&mut machine, &backup.described.networks, &mut made));
+            ready.map(|()| machine).map_err(Came::Not)
+        })
+        .collect();
     let mut helper = Made::default();
     let source = match looked.iter().any(Result::is_ok) {
         true => helper_disk(&wanted.helpers, &mut helper)?,
@@ -234,8 +252,19 @@ pub(crate) fn side_by_side<T: Send, U: Send>(all: Vec<T>, does: impl Fn(T) -> U 
 
 const PORT: [&str; 10] = ["address", "from", "id", "labels", "made", "name", "port", "protocol", "range", "tags"];
 const HOST: [&str; 13] = [
-    "certificate", "dns", "from", "hostname", "id", "labels", "made", "mode", "name", "proxyProtocol", "ready",
-    "resolves", "tags",
+    "certificate",
+    "dns",
+    "from",
+    "hostname",
+    "id",
+    "labels",
+    "made",
+    "mode",
+    "name",
+    "proxyProtocol",
+    "ready",
+    "resolves",
+    "tags",
 ];
 
 /// The machine and port a public port or host leads to, as `vx` takes it, with the machine's id here.
@@ -265,7 +294,8 @@ fn callers(of: &Value) -> impl Iterator<Item = String> {
 /// What `vx port allocate` is told. The outside address is the new server's own.
 fn port(of: &Value, ids: &BTreeMap<String, String>) -> Result<Vec<String>> {
     only(of, &[&PORT[..], &["to"]].concat(), "a public port")?;
-    let mut told = vec!["port".to_owned(), "allocate".into(), text(of, "range")?, text(of, "protocol")?, "--json".into()];
+    let mut told =
+        vec!["port".to_owned(), "allocate".into(), text(of, "range")?, text(of, "protocol")?, "--json".into()];
     told.push(format!("--port={}", of["port"]));
     told.extend(common(of, ids)?);
     told.extend(callers(of));
@@ -292,7 +322,11 @@ fn tell(told: &[String]) -> Result<Value> {
 }
 
 /// Makes the public ports and host names again that led to the machines.
-fn lead(outside: &Outside, ids: &BTreeMap<String, String>, names: &BTreeMap<String, String>) -> Vec<(String, Result<String>)> {
+fn lead(
+    outside: &Outside,
+    ids: &BTreeMap<String, String>,
+    names: &BTreeMap<String, String>,
+) -> Vec<(String, Result<String>)> {
     let here = |kind: &str| vx(&[kind, "list", "--json"]).unwrap_or_default();
     // Whether it is here already, and leads to the same. One that lost its machine is led to it again.
     let known = |kind: &str, all: &Value, of: &Value, keys: &[&str]| -> Result<bool> {
@@ -386,8 +420,18 @@ mod tests {
             "made": "x", "name": "front", "port": 30080, "protocol": "tcp", "range": "ports", "tags": ["t"],
             "to": {"machine": "mch_old", "net": "eth0", "port": 80}});
         let expected = [
-            "port", "allocate", "ports", "tcp", "--json", "--port=30080", "--name=front", "--to=mch_new:eth0:80",
-            "--label=a=b", "--tag=t", "--from=10.0.0.0/8", "--from=192.0.2.0/24",
+            "port",
+            "allocate",
+            "ports",
+            "tcp",
+            "--json",
+            "--port=30080",
+            "--name=front",
+            "--to=mch_new:eth0:80",
+            "--label=a=b",
+            "--tag=t",
+            "--from=10.0.0.0/8",
+            "--from=192.0.2.0/24",
         ];
         assert_eq!(port(&of, &ids()).unwrap(), expected);
         assert!(port(&of, &BTreeMap::new()).is_err(), "it must not lead to nowhere, or to an old id");
@@ -410,9 +454,7 @@ mod tests {
 
     #[test]
     fn a_machine_is_known_again_by_its_name_and_addresses() {
-        let machine = |id: &str, name: &str, address: &str| {
-            json!({"id": id, "name": name, "phase": "running", "shape": {"devices": [{"kind": "block"}, {"kind": "net", "address": address}]}})
-        };
+        let machine = |id: &str, name: &str, address: &str| json!({"id": id, "name": name, "phase": "running", "shape": {"devices": [{"kind": "block"}, {"kind": "net", "address": address}]}});
         let mut here = json!({"machines": [machine("m1", "db", "10.0.0.1"), machine("m2", "app", "10.0.0.2")]});
         let found = |here: &Value| twin(&machine("old", "app", "10.0.0.2"), here).unwrap();
         assert!(matches!(found(&here), Came::Here(id) if id == "m2"));

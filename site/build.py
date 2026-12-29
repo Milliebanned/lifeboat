@@ -16,20 +16,27 @@ def table(head, *rows):
     return f'<div class="scroll"><table><thead>{line(head, "th")}</thead><tbody>{"".join(line(row, "td") for row in rows)}</tbody></table></div>'
 
 
+VX = "curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | VIRTAX_INSTALL_DIR=/usr/local/bin sh"
 AGENT = "claude mcp add lifeboat -- ssh root@your-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp'"
 PAGES = [
-("index", "What Lifeboat is", "It keeps a copy of a whole virtax server somewhere else. When the server dies, your AI agent or you bring it back on a new one, still running.", f"""
-<p>virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat takes every machine off the server, encrypted, to a folder or an S3 bucket of yours.</p>
+("index", "What Lifeboat is", "Lifeboat allows your AI agent and you to back up a whole virtax server somewhere else, test that the backup works, and, when the server dies, bring every machine back on a new one, still running.", f"""
+<p>virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat carries every machine off the server, encrypted, to a folder or an S3 bucket of yours.</p>
 <p>When you bring them back, they do not start from zero. Each machine gets its memory, disks and processor state, so its programs go on where they were, and connections between the machines are still open.</p>
 <h2>Who it is for</h2>
 <ul><li><b>You host machines for customers on a virtax server.</b> This is who it was made for.</li><li><b>Your team runs its own services on virtax,</b> and you want a history you can go back to.</li><li><b>You let an AI agent look after your server,</b> or you are that agent. Start at <a href="agents.html">For AI agents</a>.</li></ul>
 <h2>What you need</h2>
-<ul><li>A server with virtax 0.1.23 or newer on x86-64 Linux, with <code>vx</code> set up, and root</li><li>A place for the backups: an S3 bucket, or a folder that is not on this server</li><li>A safe place for one key file. Without the key, nobody can read the backups, you included</li></ul>
+<ul><li>A server with virtax 0.1.23 or newer on x86-64 Linux, and root on it</li><li>A place for the backups: an S3 bucket, or a folder that is not on this server</li><li>A safe place for one key file. Without the key, nobody can read the backups, you included</li></ul>
 <h2>Where to go</h2>
 {table(["You want to", "Go to"], ["Make your first backup", '<a href="install.html">Install and first backup</a>'], ["Never think about it again", '<a href="schedule.html">Back up on a schedule</a>'], ["Get a lost server back", '<a href="restore.html">Restore a server</a>'], ["Let Claude or another agent do it", '<a href="agents.html">For AI agents</a>'], ["Know what it cannot do", '<a href="limits.html">Limits</a>'])}
 """),
 ("install", "Install and first backup", "From nothing to a backup that has been started and proved.", f"""
-<h2>Install it</h2><p>On the virtax server, as root. This downloads the newest release, checks its SHA-256, and puts one program in <code>/usr/local/bin</code>.</p>{code(INSTALL)}
+<h2>Set up vx on the server</h2><p>virtax’s guide puts its command, <code>vx</code>, on your own computer. Lifeboat runs on the server, so it is needed there too. As root on the server:</p>{code("""
+curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | VIRTAX_INSTALL_DIR=/usr/local/bin sh
+export VIRTAX_API=203.0.113.10
+export VIRTAX_API_KEY=...
+vx machine list
+""")}<p><code>VIRTAX_API</code> is your server’s address. The key is in the file <code>.virtax-state/api-key</code>, in the folder where you ran <code>virtax-install</code>. When the last line lists your machines, or an empty table, all is ready.</p>
+<h2>Install Lifeboat</h2><p>Still as root. This downloads the newest release, checks its SHA-256, and puts one program in <code>/usr/local/bin</code>.</p>{code(INSTALL)}
 <h2>Say where backups go</h2><p>Put the settings in <code>/etc/lifeboat.env</code>. The schedule and AI agents read the same file. For a bucket:</p>{code('''
 LIFEBOAT_STORE=s3://my-backups/server-1
 LIFEBOAT_KEY=/root/lifeboat.key
@@ -39,7 +46,7 @@ AWS_REGION=auto
 AWS_ENDPOINT_URL=https://storage.example.com
 VIRTAX_API=...
 VIRTAX_API_KEY=...
-''')}<p>Leave out <code>AWS_ENDPOINT_URL</code> for Amazon’s own S3, and set your region. For a folder, such as a disk mounted from another server, leave out all four <code>AWS_</code> lines:</p>{code("LIFEBOAT_STORE=/mnt/elsewhere/backups")}<p><code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code> are what <code>vx</code> uses to reach your cluster. Then let only root read the file, and load it:</p>{code('''
+''')}<p>Leave out <code>AWS_ENDPOINT_URL</code> for Amazon’s own S3, and set your region. For a folder, such as a disk mounted from another server, leave out all four <code>AWS_</code> lines:</p>{code("LIFEBOAT_STORE=/mnt/elsewhere/backups")}<p><code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code> are the two from the first step. Then let only root read the file, and load it:</p>{code('''
 chmod 600 /etc/lifeboat.env
 set -a; . /etc/lifeboat.env; set +a
 ''')}
@@ -61,7 +68,7 @@ systemctl enable --now lifeboat
 <h2>Add your own check</h2><p>Lifeboat sees that a machine goes on. Whether your program is well, you know best. Give the machine a command; it is run in the copy, never in the real machine, and has 30 seconds to succeed:</p>{code('vx machine update db --label "lifeboat.check=pg_isready -U postgres"')}
 """),
 ("restore", "Restore a server", "Your server is gone. This is what you do.", f"""
-<h2>Before you start</h2><ul><li>A new server with virtax 0.1.23 or newer, and <code>vx</code> set up. Take <b>the same model of processor</b> if you can</li><li>Lifeboat on it: <a href="install.html">the same install line</a></li><li>Your key file, and <code>/etc/lifeboat.env</code> with the same store</li></ul>
+<h2>Before you start</h2><ul><li>A new server with virtax 0.1.23 or newer, and <a href="install.html"><code>vx</code> on it</a>. Take <b>the same model of processor</b> if you can</li><li>Lifeboat on it: <a href="install.html">the same install line</a></li><li>Your key file, and the same <code>/etc/lifeboat.env</code>. Only <code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code> are the new server’s own</li></ul>
 <p><b>Would you rather let an AI agent do it?</b> <a href="agents.html">Connect it to the new server</a> and tell it that the old one died.</p><h2>Bring everything back</h2>{code('''
 set -a; . /etc/lifeboat.env; set +a
 lifeboat list
@@ -84,7 +91,7 @@ lifeboat restore
   }
 }
 ''')}
-<h2>When the server is lost</h2><p>Get a new server with virtax, put Lifeboat, your key file and the same <code>/etc/lifeboat.env</code> on it (<a href="restore.html">what you need</a>), and connect your agent to it. This time, allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then say it in your own words:</p><div class="note">My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost.</div><p>We tested exactly that 5 times in a row, with the smallest Claude model. Each time the whole server ran again, 52 to 62 seconds after the agent was told. <a href="../proof/agent.html">Read what it did</a>.</p>
+<h2>When the server is lost</h2><p>Get a new server with virtax, put Lifeboat, your key file and the same <code>/etc/lifeboat.env</code> on it (<a href="restore.html">what you need</a>), and connect your agent to it. Only <code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code> are the new server’s own. This time, allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then say it in your own words:</p><div class="note">My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost.</div><p>We tested exactly that 5 times in a row, with the smallest Claude model. Each time the whole server ran again, 52 to 62 seconds after the agent was told. <a href="../proof/agent.html">Read what it did</a>.</p>
 <h2>Before that day, ask</h2><ul><li>“Is my server safely backed up right now?”</li><li>“Back it up before I upgrade the database, and prove the backup.”</li><li>“Check that nothing in last night’s backup was changed.”</li></ul>
 <h2>What the agent can do</h2>{table(["Tool", "What it does", "Changes anything?"], ["<code>list</code>", "All backups, and whether each was proved", "No"], ["<code>backup</code>", "Backs up the whole server, or one <code>machine</code>", "Adds a backup. Machines pause for a fraction of a second"], ["<code>prove</code>", "Starts a cut-off copy of a <code>backup</code>, and removes it", "Only the copies"], ["<code>verify</code>", "Reads a <code>backup</code> back and finds damage", "No"], ["<code>restore</code>", "Brings a server or a machine back", "Makes machines. <b>Off unless you allow it</b>"])}
 <h2>What it cannot do</h2><p>No tool deletes a backup or a machine, shows the key, or runs a command of the agent’s choice. Restoring is off. To allow it, end the command with <code>lifeboat mcp --allow-restore</code>.</p>
@@ -94,7 +101,7 @@ lifeboat restore
 ("commands", "All commands", "Every command and setting. <code>lifeboat help COMMAND</code> says the same on your server.", f"""
 {table(["Command", "What it does"], ["<code>lifeboat init</code>", "Makes the store, and a key if there is none"], ["<code>lifeboat backup [MACHINE]</code>", "Backs up all machines, those that run at one moment, or one. <code>--keep-point</code> keeps the points in virtax too"], ["<code>lifeboat run --every 15m</code>", "Backs up and proves, again and again. <code>--prove-every 1h</code>, <code>--no-proof</code>, <code>--on-trouble COMMAND</code>"], ["<code>lifeboat prove [BACKUP]</code>", "Starts a backup, cut off, looks, and removes it"], ["<code>lifeboat list</code>", "All backups, and which were proved"], ["<code>lifeboat verify [BACKUP]</code>", "Reads one backup, or all, and finds what is missing or changed"], ["<code>lifeboat restore [BACKUP]</code>", "Brings a server or a machine back. <code>--name NEW</code>, <code>--or-fresh</code>"], ["<code>lifeboat extract BACKUP --to FOLDER</code>", "Writes memory, disks and state as files"], ["<code>lifeboat mcp</code>", "Lets an AI agent list, back up, prove and verify. <code>--allow-restore</code>"])}
 <h2>Naming a backup</h2><p><code>BACKUP</code> is a name from <code>lifeboat list</code>, or a machine’s name for its newest one. Without it, <code>prove</code> and <code>restore</code> take the newest backup of the whole server.</p>
-<h2>Settings</h2>{table(["Variable", "What it is"], ["<code>LIFEBOAT_STORE</code>", "Where backups go: a folder or <code>s3://bucket/folder</code>. Also <code>--store</code>"], ["<code>LIFEBOAT_KEY</code>", "The key file. Also <code>--key</code>"], ["<code>AWS_ACCESS_KEY_ID</code> <code>AWS_SECRET_ACCESS_KEY</code> <code>AWS_REGION</code> <code>AWS_ENDPOINT_URL</code>", "Only for a bucket"], ["<code>VIRTAX_API</code> <code>VIRTAX_API_KEY</code>", "How <code>vx</code> reaches your cluster"])}
+<h2>Settings</h2>{table(["Variable", "What it is"], ["<code>LIFEBOAT_STORE</code>", "Where backups go: a folder or <code>s3://bucket/folder</code>. Also <code>--store</code>"], ["<code>LIFEBOAT_KEY</code>", "The key file. Also <code>--key</code>"], ["<code>AWS_ACCESS_KEY_ID</code> <code>AWS_SECRET_ACCESS_KEY</code> <code>AWS_REGION</code> <code>AWS_ENDPOINT_URL</code>", "Only for a bucket"], ["<code>VIRTAX_API</code> <code>VIRTAX_API_KEY</code>", "Your server’s address, and the key from <code>.virtax-state/api-key</code>"])}
 <h2>Restoring without the internet</h2><p>A restore needs a small helper machine that writes the disks, and downloads its image. Make its disk beforehand and nothing is downloaded:</p>{code("vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper")}
 """),
 ("limits", "Limits and safety", "What Lifeboat does not do, and what it protects you from.", f"""
@@ -116,14 +123,16 @@ TASKS = [
     ("Put Lifeboat on your server", f'<p>On the virtax server, as root:</p>{code(INSTALL)}<p>Then tell it where the backups go and make a key. <a href="save.html">Save your server</a> shows how, step by step. Your agent uses the same settings.</p>'),
     ("Connect the agent", f'<p>On your own computer. This is for Claude Code; <a href="docs/agents.html">other agents</a> take the same command in their settings.</p>{code(AGENT)}<p>It goes over your own SSH connection. Nothing new listens on your server.</p>'),
     ("Ask it something", '<p>For example:</p><div class="note">Is my server safely backed up right now?</div><div class="note">Back it up before I upgrade the database, and prove the backup.</div>'),
-    ("When the server dies", f"""<p>Get a new server with virtax. Put Lifeboat, your key file and the same settings on it. Connect the agent to that one, and this time allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then tell it:</p><div class="note">{SAID}</div><p>In our test it did this 5 times out of 5, in 52 to 62 seconds. <a href="proof/agent.html">Read what it did</a>.</p>""")),
+    ("When the server dies", f"""<p>Get a new server with virtax. Put Lifeboat, your key file and the same settings on it. Only <code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code> are the new server’s own. Connect the agent to that one, and this time allow it to restore:</p>{code("claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'")}<p>Then tell it:</p><div class="note">{SAID}</div><p>In our test it did this 5 times out of 5, in 52 to 62 seconds. <a href="proof/agent.html">Read what it did</a>.</p>""")),
     [("docs/agents.html", "Read the agent manual"), ("proof/agent.html", "See it happen")]),
 ("save", "Save your server", "Five steps, from nothing to backups that make themselves. And one command for the day the server dies.", "human", steps(
-    ("Install Lifeboat", f"<p>On your virtax server, as root. It is one program, and needs no account.</p>{code(INSTALL)}"),
-    ("Say where backups go", f"""<p>Put this in <code>/etc/lifeboat.env</code>. The place can be a bucket or a folder, but not on this server.</p>{code("""
-LIFEBOAT_STORE=s3://my-backups/server-1
+    ("Install Lifeboat", f"<p>On your virtax server, as root. It is one program, and needs no account.</p>{code(INSTALL)}<p>It uses virtax’s own command, <code>vx</code>. If that is only on your computer, put it on the server too:</p>{code(VX)}"),
+    ("Say where backups go", f"""<p>Put this in <code>/etc/lifeboat.env</code>. The folder can be a disk mounted from another server, but not one of this server.</p>{code("""
+LIFEBOAT_STORE=/mnt/elsewhere/backups
 LIFEBOAT_KEY=/root/lifeboat.key
-""")}<p>A bucket also needs its own access keys, and Lifeboat needs the two <code>VIRTAX_</code> settings that <code>vx</code> uses. <a href="docs/install.html">The full file, line by line</a>.</p>"""),
+VIRTAX_API=203.0.113.10
+VIRTAX_API_KEY=...
+""")}<p>The last two are your server’s address and virtax’s key, from <code>.virtax-state/api-key</code>, where you ran <code>virtax-install</code>. For a bucket, <a href="docs/install.html">four more lines</a>.</p>"""),
     ("Make your key", f"""{code("""
 chmod 600 /etc/lifeboat.env
 set -a; . /etc/lifeboat.env; set +a
@@ -134,7 +143,7 @@ lifeboat backup
 lifeboat prove
 """)}<p>The second line starts a copy of the backup, cut off from everything, looks whether it lives, and removes it.</p>"""),
     ("Let it run by itself", f"""<p>You choose how often: <code>90s</code>, <code>15m</code>, <code>6h</code>, <code>1d</code>.</p>{code("lifeboat run --every 6h")}<p><a href="docs/schedule.html">Keep it running, and be told about trouble</a>.</p>"""),
-    ("When the server dies", f"""<p>On a new server with virtax, with Lifeboat, your key and the same settings:</p>{code("lifeboat restore")}<p>We deleted a real server for good. 42 seconds later its machines ran on another one. <a href="proof/deleted.html">Read the log</a>, or <a href="docs/restore.html">what to do, in full</a>.</p>""")),
+    ("When the server dies", f"""<p>On a new server with virtax, with Lifeboat, your key and the same settings. Only <code>VIRTAX_API</code> and <code>VIRTAX_API_KEY</code> are the new server’s own.</p>{code('set -a; . /etc/lifeboat.env; set +a'+chr(10)+'lifeboat restore')}<p>We deleted a real server for good. 42 seconds later its machines ran on another one. <a href="proof/deleted.html">Read the log</a>, or <a href="docs/restore.html">what to do, in full</a>.</p>""")),
     [("docs/", "Read the docs"), ("connect.html", "Let an agent do it")]),
 ]
 
@@ -227,7 +236,7 @@ def main():
     for name, file, title, lead in LOGS:
         (HERE / "proof" / f"{name}.html").write_text(log(file, title, lead))
     (HERE / "proof" / "rounds.html").write_text(all_rounds())
-    whole = ["# Lifeboat", "> Your server died. Your AI agent brought it back. Off-site backup and recovery for virtax: every machine comes back on a new server, still running. For AI agents that look after servers, and for the people who own them.", f"Source: {REPO}", "Pages: " + ", ".join(f"[{t}](https://lifeboat.milliebanned.xyz/docs/{n}.html)" for n, t, _, _ in PAGES)]
+    whole = ["# Lifeboat", "> Lifeboat allows AI agents, and the people they work for, to back up a whole virtax server somewhere else, prove that the backup works, and bring every machine back on a new server, still running.", f"Source: {REPO}", "Pages: " + ", ".join(f"[{t}](https://lifeboat.milliebanned.xyz/docs/{n}.html)" for n, t, _, _ in PAGES)]
     whole += [f"## {title}\n\n{plain(lead)}\n\n{text(body)}" for _, title, lead, body in PAGES]
     (HERE / "llms.txt").write_text("\n\n".join(whole) + "\n")
 
