@@ -1,6 +1,10 @@
 //! `lifeboat`: off-site backup for virtax.
 
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -24,7 +28,7 @@ struct Lifeboat {
 
 #[derive(Args)]
 struct At {
-    /// The folder backups are kept in
+    /// Where backups are kept: a folder, or s3://bucket/folder
     #[arg(long, env = "LIFEBOAT_STORE")]
     store: PathBuf,
     /// The key file. Without it nobody can read the backups, you included: keep a copy away from this server
@@ -80,7 +84,7 @@ fn length(said: &str) -> Result<Duration, String> {
 enum Does {
     /// Make an empty store, and a key if there is none
     Init(At),
-    /// Back up every running machine of this server at one moment, with its public ports and host names; or only one
+    /// Back up every machine of this server, those that run at one moment, with their public ports and host names; or only one
     Backup {
         /// Only this machine: its name or id. It is not even paused
         machine: Option<String>,
@@ -128,7 +132,7 @@ enum Does {
     List(At),
     /// Read all of a backup, or of every backup, and say whether anything is missing or was changed
     Verify {
-        /// The backup; every one when left out
+        /// The backup, or a machine's name for its newest; every one when left out
         backup: Option<String>,
         #[command(flatten)]
         at: At,
@@ -330,7 +334,6 @@ fn prove_now(at: &At, by: &By, asked: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// What is known of a backup, for a list.
 /// When a backup was taken, and how long ago: all that happened since is not in it.
 fn when(taken: u64) -> String {
     let stamp = lifeboat::bucket::stamp(taken);
@@ -345,6 +348,7 @@ fn when(taken: u64) -> String {
     format!("{}-{}-{} {}:{}:{} UTC, {ago} ago", &day[..4], &day[4..6], &day[6..], &time[1..3], &time[3..5], &time[5..7])
 }
 
+/// What is known of a backup from its proof, for a list.
 fn standing(store: &Store, kind: Kind, name: &str) -> String {
     match Proof::read(store, kind, name) {
         Ok(None) => "never started".to_owned(),
@@ -354,18 +358,45 @@ fn standing(store: &Store, kind: Kind, name: &str) -> String {
     }
 }
 
+/// Starts this program again, as the same process, with one variable set.
+fn again(name: &str, value: impl AsRef<OsStr>) -> Result<()> {
+    let itself = std::env::current_exe()?;
+    let error = Command::new(itself).args(std::env::args_os().skip(1)).env(name, value).exec();
+    Err(error).context("cannot start itself again")
+}
+
 /// Each round works in new threads, and the C library would keep freed memory for each: hundreds of megabytes after some
-/// rounds. It only reads how many heaps it may have when a program starts, so this starts itself again, as the same process.
+/// rounds. It only reads how many heaps it may have when a program starts.
 fn few_heaps() -> Result<()> {
     const HEAPS: &str = "MALLOC_ARENA_MAX";
-    if std::env::var_os(HEAPS).is_some() {
-        return Ok(());
+    if std::env::var_os(HEAPS).is_some() { Ok(()) } else { again(HEAPS, "2") }
+}
+
+/// Where else virtax's command may be: its installer puts it in the user's own folder, and neither a service nor a login that
+/// only runs one command looks there. Only a program of root's, or of whoever runs this, is taken from such a place.
+fn beside(path: &OsStr, others: &[PathBuf]) -> Result<Option<OsString>> {
+    let there = |folder: &PathBuf| std::fs::metadata(folder.join("vx")).ok().filter(std::fs::Metadata::is_file);
+    let folders: Vec<_> = std::env::split_paths(path).collect();
+    if folders.iter().any(|folder| there(folder).is_some()) {
+        return Ok(None);
     }
-    let itself = std::env::current_exe()?;
-    let error = std::os::unix::process::CommandExt::exec(
-        std::process::Command::new(itself).args(std::env::args_os().skip(1)).env(HEAPS, "2"),
-    );
-    Err(error).context("cannot start itself again")
+    let me = rustix::process::geteuid().as_raw();
+    let found = others.iter().find(|folder| there(folder).is_some_and(|it| it.uid() == 0 || it.uid() == me));
+    let found = found.context(
+        "virtax's command, vx, is not on this server. This installs it: \
+         curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | sudo VIRTAX_INSTALL_DIR=/usr/local/bin sh",
+    )?;
+    Ok(Some(std::env::join_paths(folders.iter().chain([found]))?))
+}
+
+/// Sees to it that `vx` is found, by this and by all it starts.
+fn find_vx() -> Result<()> {
+    let own = std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/bin"));
+    let others: Vec<_> = own.into_iter().chain(["/usr/local/bin".into(), "/root/.local/bin".into()]).collect();
+    match beside(&std::env::var_os("PATH").unwrap_or_default(), &others)? {
+        Some(path) => again("PATH", path),
+        None => Ok(()),
+    }
 }
 
 fn keep_going(every: Duration, on_trouble: Option<&str>, mut round: impl FnMut() -> Result<()>) {
@@ -377,7 +408,7 @@ fn keep_going(every: Duration, on_trouble: Option<&str>, mut round: impl FnMut()
             }
             eprintln!("TROUBLE: {error:#}");
             if let Some(command) = on_trouble {
-                let told = std::process::Command::new("sh").args(["-c", command]).env("LIFEBOAT_TROUBLE", format!("{error:#}")).status();
+                let told = Command::new("sh").args(["-c", command]).env("LIFEBOAT_TROUBLE", format!("{error:#}")).status();
                 if !told.as_ref().is_ok_and(std::process::ExitStatus::success) {
                     eprintln!("the command for trouble did not succeed either: {told:?}");
                 }
@@ -458,6 +489,9 @@ fn main() -> Result<()> {
     }
     if let Does::Mcp { allow_restore } = does {
         return lifeboat::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), allow_restore);
+    }
+    if matches!(does, Does::Backup { .. } | Does::Run { .. } | Does::Prove { .. } | Does::Restore { .. }) {
+        find_vx()?;
     }
     lifeboat::end_in_order()?;
     match does {
@@ -550,7 +584,7 @@ fn main() -> Result<()> {
             }
             match backup {
                 None => names = backups,
-                Some(one) if !whole => names = vec![one],
+                Some(one) if !whole => names = vec![named(&store, &at.key, &one)?.name],
                 Some(_) => {}
             }
             let checked = check(&store, &names)?;
@@ -618,6 +652,22 @@ mod tests {
         assert!(when(1_798_497_430).starts_with("2026-12-28 22:37:10 UTC, "));
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
         assert!(when(now - 600).ends_with(" UTC, 10 min ago"));
+    }
+
+    #[test]
+    fn virtax_s_command_is_found_where_its_installer_puts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, other) = (dir.path().join("own"), dir.path().join("other"));
+        for folder in [&own, &other] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let path = std::env::join_paths([&other]).unwrap();
+        let error = beside(&path, std::slice::from_ref(&own)).unwrap_err();
+        assert!(error.to_string().contains("is not on this server"), "{error}");
+        std::fs::write(own.join("vx"), "").unwrap();
+        let both = std::env::join_paths([&other, &own]).unwrap();
+        assert_eq!(beside(&path, std::slice::from_ref(&own)).unwrap(), Some(both.clone()), "it is added at the end");
+        assert_eq!(beside(&both, &[]).unwrap(), None, "and not a second time");
     }
 
     #[test]

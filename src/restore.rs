@@ -6,7 +6,7 @@
 
 use std::fs::{self, File};
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
+use std::os::unix::fs::{FileExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
@@ -750,7 +750,12 @@ fn lay(memory: &Path, size: u64, region: &str) -> Result<()> {
 /// The folder in which this server's monitors keep assets. Each later capture of a machine reads its assets there, so they
 /// stay when the restore is done, and virtax removes what no machine needs. virtax names them by what they hold.
 fn assets_kept(processes: &Path, usual: &[&str]) -> Result<PathBuf> {
+    let me = rustix::process::geteuid().as_raw();
     for entry in fs::read_dir(processes)?.flatten() {
+        // Anybody can call a process virtax-worker: only one of root's, or of whoever runs this, is believed.
+        if !entry.metadata().is_ok_and(|it| it.uid() == 0 || it.uid() == me) {
+            continue;
+        }
         // Most entries are no processes, and one may end meanwhile.
         let Ok(line) = fs::read(entry.path().join("cmdline")) else { continue };
         let mut words = line.split(|byte| *byte == 0).filter_map(|word| std::str::from_utf8(word).ok());

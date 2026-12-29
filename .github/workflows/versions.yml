@@ -5,7 +5,7 @@ on:
   schedule: [{ cron: "17 5,17 * * *" }]
   push:
     branches: [main, "virtax-*"]
-    paths: ["src/**", "tests/**", "Cargo.*", "proof/rounds/**", ".github/workflows/versions.yml"]
+    paths: [README.md, install.sh, "examples/**", "src/**", "tests/**", "Cargo.*", "proof/rounds/**", ".github/workflows/versions.yml"]
   workflow_dispatch:
     inputs:
       versions: { description: "virtax releases, as JSON; \"\" is the newest", default: "[\"\"]" }
@@ -29,6 +29,31 @@ jobs:
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget", key: "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}" }
       - run: cargo test --locked
+  neat:
+    name: "format, lints and known holes in libraries"
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo fmt && git diff > /tmp/format.patch; git diff --stat --exit-code
+      - if: always()
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - if: always()
+        run: cargo install --quiet --locked cargo-audit && cargo audit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: format, path: /tmp/format.patch, retention-days: 7 }
+  readme:
+    name: "the README, word for word"
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: lifeboat, path: /tmp/lifeboat }
+      - run: chmod +x /tmp/lifeboat/lifeboat && proof/rounds/cluster.sh
+      - run: LIFEBOAT=/tmp/lifeboat/lifeboat proof/rounds/readme.sh
   virtax:
     needs: build
     name: "virtax ${{ matrix.v || 'newest' }}"

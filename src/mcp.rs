@@ -71,14 +71,14 @@ fn tools(restores: bool) -> Value {
     let mut all = vec![
         tool("list", "List backups", "All backups in the store, the oldest first, and whether each backup of the whole \
             server was proved to come back.", json!({}), true),
-        tool("backup", "Back up now", "Back up every running machine of this server at one moment, or only one. All of them \
-            are paused together for a fraction of a second; one alone is not paused.",
+        tool("backup", "Back up now", "Back up every machine of this server, those that run at one moment, or only one. Those that \
+            run are paused together for a fraction of a second; one alone is not paused.",
             json!({"machine": text("Only this machine: its name or id. Leave it out for the whole server.")}), false),
         tool("prove", "Prove a backup", "Start a copy of a backup, cut off from the real machines and the internet, see \
             whether it goes on, and remove it again. Takes some 15 seconds or more, and room on this server for the copies.",
             json!({"backup": text("The backup, or a machine's name for its newest. Leave it out for the newest of the whole server.")}), false),
         tool("verify", "Check a backup", "Read all of a backup back and say whether anything is missing or was changed. \
-            Without a name it reads every backup, which can take long.", json!({"backup": text("The backup's name.")}), true),
+            Without a name it reads every backup, which can take long.", json!({"backup": text("The backup, or a machine's name for its newest.")}), true),
     ];
     if restores {
         all.push(tool("restore", "Restore", "Make a whole server, or one machine, run again on this server. Machines that \

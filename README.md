@@ -49,7 +49,7 @@ Lifeboat works beside the cluster, today, without a change to virtax. It carries
 
 - **What it does with virtax.** It captures every machine of a server at one moment with virtax's points, reads the frozen layers from virtax's storage pool, and later gives a new virtax machine the memory, disks and processor state of the old one, through virtax's own monitor and host module. virtax itself is not changed. [More](#how-it-uses-virtax)
 - **What is hard.** One moment for all machines, so that open connections between them survive. The right order of layers, which their names do not tell. Handing memory to a machine in the instant virtax starts it, without ever standing in the way of machines that run. And leaving nothing half-done when it is killed at any point.
-- **How it is built.** One Rust program. 60 tests and one longer one, which together change a stored backup in 2,736 ways. Every fault that our tests found is [written down](#what-went-wrong-and-what-was-done), with what was done. [Files](#tests-and-code)
+- **How it is built.** One Rust program. 61 tests and one longer one, which together change a stored backup in 2,736 ways. Every fault that our tests found is [written down](#what-went-wrong-and-what-was-done), with what was done. [Files](#tests-and-code)
 
 ## Who it is for
 
@@ -127,11 +127,22 @@ There are three ways. The commands below were run on a real server on 29 Decembe
 
 **What you need**
 
-- A server with **virtax 0.1.23 or newer**, on **x86-64 Linux**, with `vx` set up. No server yet? [virtax's guide](https://docs.virtax.dev) sets one up
+- A server with **virtax 0.1.23 or newer**, on **x86-64 Linux**. No server yet? [virtax's guide](https://docs.virtax.dev/setup/install/one-server.md) sets one up
 - **root** on it: only root can read virtax's storage pool
 - For real backups, **a place that is not this server**: an S3 bucket, or a folder on another machine's disk
 
-**Install it.** This downloads the newest release, checks its SHA-256, and puts one program, `lifeboat`, in `/usr/local/bin`:
+**Set up `vx` on the server.** virtax's guide puts its command on your own computer. Lifeboat runs on the server, so it is needed there too. As root on the server:
+
+```bash
+curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | VIRTAX_INSTALL_DIR=/usr/local/bin sh
+export VIRTAX_API=203.0.113.10
+export VIRTAX_API_KEY=...
+vx machine list
+```
+
+`VIRTAX_API` is your server's address. The key is in the file `.virtax-state/api-key`, in the folder where you ran `virtax-install`. When the last line lists your machines, or an empty table, all is ready.
+
+**Install Lifeboat.** This downloads the newest release, checks its SHA-256, and puts one program, `lifeboat`, in `/usr/local/bin`:
 
 ```bash
 curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh
@@ -150,7 +161,7 @@ sudo install target/release/lifeboat /usr/local/bin/
 
 ### Try it in two minutes
 
-This makes a small machine that counts up once a second, backs it up, **deletes it**, and brings it back. The count goes on from where it was, so you can see that the memory came back too. It touches no other machine. Run it as root on the server; it needs `jq`.
+This makes a small machine that counts up once a second, backs it up, **deletes it**, and brings it back. The count goes on from where it was, so you can see that the memory came back too. It touches no other machine. Run it as root on the server, in the same shell as above; it needs `jq`.
 
 ```bash
 export LIFEBOAT_STORE=/root/try/backups LIFEBOAT_KEY=/root/try/lifeboat.key
@@ -220,7 +231,7 @@ For a folder, set `LIFEBOAT_STORE=/mnt/elsewhere/backups` and leave out the four
 | `LIFEBOAT_KEY` | The key file (or `--key`). `lifeboat init` makes it |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Only for a bucket. Any storage that speaks S3 will do |
 | `AWS_ENDPOINT_URL` | Only when the storage is not Amazon's |
-| `VIRTAX_API`, `VIRTAX_API_KEY` | What `vx` uses to reach your cluster |
+| `VIRTAX_API`, `VIRTAX_API_KEY` | Your server's address, and the key from `.virtax-state/api-key` ([as above](#how-to-run-it)) |
 
 Then let only root read it, load it, and make the store and the key:
 
@@ -377,6 +388,7 @@ vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper
 
 | What you see | What to do |
 |---|---|
+| `vx`, `is not on this server` | [Set up `vx` on the server](#how-to-run-it), one line |
 | `lifeboat` cannot reach virtax | Check that `vx machine list` works in the same shell, as root. If not, load `/etc/lifeboat.env` again |
 | The storage refuses | Lifeboat prints the storage's own words. Check the bucket's name, the endpoint and the keys |
 | `NOT GOOD` from `prove` | The reason follows it. `restore` warns too, and names the newest backup that did prove good |
@@ -605,7 +617,7 @@ Ferry showed before us that a machine can go on in another virtax cluster with i
 ## Tests and code
 
 ```bash
-cargo test                          # 60 tests on Linux, about two minutes
+cargo test                          # 61 tests on Linux, about two minutes
 cargo test --release -- --ignored   # exchanges every object for every other one
 ```
 

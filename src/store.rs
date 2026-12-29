@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -148,6 +148,9 @@ fn key_in(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
     let text = Zeroizing::new(
         fs::read_to_string(path).with_context(|| format!("cannot read the key file {}", path.display()))?,
     );
+    if fs::metadata(path).is_ok_and(|it| it.permissions().mode() & 0o077 != 0) {
+        eprintln!("warning: others on this server can read the key. Mend it with: chmod 600 {}", path.display());
+    }
     let digits = text.trim().strip_prefix("lifeboat-key-1 ").context("this is no lifeboat key file")?;
     ensure!(digits.len() == 64 && digits.is_ascii(), "the key file is damaged");
     let mut key = Zeroizing::new([0; 32]);
