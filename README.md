@@ -18,15 +18,16 @@ Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for p
 
 | | |
 |---|---|
-| Times a lost or wiped server, or one of its machines, was brought back in a recorded test | **1,138** |
-| Of those, went on with their memory, in the middle of what they were doing | **1,108**. The other 30 were moved to a different processor, where memory cannot go on. Lifeboat refused, said why, and started them from their disks when told to |
+| Times a lost or wiped server, or one of its machines, was brought back in a recorded test | **1,384** |
+| Of those, went on with their memory, in the middle of what they were doing | **1,322**. The other 62 were moved to a processor that lacks what theirs had, where memory cannot go on. Lifeboat refused, said why, and started them from their disks when told to |
 | Orders missing that were in the backup restored | **0** |
 | An AI agent, told in one sentence that the server died | **5 of 5** brought back, **52 to 62 s** after the sentence |
 | A real server, deleted for good at its provider | Its machines ran on another one **42 s** later |
 | The same loss 1,020 times on GitHub's public servers | **1,020 of 1,020** right in everything, **14.4 s** in the middle, 26.5 s at most |
-| How long the machines stand still for a backup | **0.25 s** in the middle of 1,020, 0.93 s at most |
+| Again on virtax 0.1.26, with a switched-off machine among them | **208 of 208** right in everything, **17.8 s** in the middle, 22.3 s at most |
+| How long the machines stand still for a backup | **0.25 s** in the middle of 1,020 and 0.93 s at most on virtax 0.1.23; **0.17 s** in the middle and 0.36 s at most in the 208 rounds on virtax 0.1.26 |
 
-How the 1,138 add up: 1,020 rounds on one server and 48 to another, 40 rounds of the whole shop and 20 of single machines on our own servers, 2 large machines, 7 by an AI agent (5 in a row, and 2 tries before that), and the deleted server. Each has its raw log or results in [proof/](proof).
+How the 1,384 add up: 1,228 rounds on one server and 85 to another, 40 rounds of the whole shop and 20 of single machines on our own servers, 3 large machines, 7 by an AI agent (5 in a row, and 2 tries before that), and the deleted server. Each has its raw log or results in [proof/](proof).
 
 ## The problem, and who asked for it
 
@@ -404,11 +405,13 @@ Every number links to the raw results, and the tests can be run again by anyone 
 | **An AI agent brings a lost server back from one sentence** | 5 of 5 times in a row with the smallest Claude model, 52 to 62 s after it was told: same memory, no order from the backup missing, 0 connection errors ([log](proof/agent-restores-2026-12-28.log)) |
 | **A whole server is lost and comes back, still running** | **1,020 of 1,020 times** on 17 of GitHub's public servers, on six models of processor ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52307514318), [one line for each round](proof/github-same-server-2026-12-28.jsonl)). Same memory, same processes. Median 14.4 s, slowest 26.5 s |
 | **A real server was deleted for good, and its machines went on elsewhere** | On 28 December 2026 a server in Frankfurt was destroyed at its provider. 42 s later its three machines ran on another one, from Cloudflare R2: same memory, 305,903 orders with none missing, the app's connection to the database unbroken ([log](proof/real-server-deleted-2026-12-28.log), [script](proof/lose-a-server.sh)) |
+| **It works on the newest virtax** | 208 of 208 rounds on virtax 0.1.26, released the same day ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52589393094), [results](proof/github-virtax-0.1.26-2026-12-29.jsonl)). Each release since 0.1.23 is tested at every change of the code, and the newest one twice a day ([the runs](https://github.com/Milliebanned/lifeboat/actions/workflows/versions.yml)) |
+| **A backup survives an update of virtax** | Backups made on 0.1.23 were brought back on new servers with 0.1.26, 37 times: 5 went on with their memory. 32 could not, because the processor lacked something: refused with the reason, and started from their disks when told to ([results](proof/github-from-0.1.23-to-0.1.26-2026-12-29.jsonl)) |
 | **Nothing that was in the backup is lost** | In those 1,020 rounds the shop's database held 4,118,889 orders in all when counted after each restore: 0 missing. An unfinished purchase was still open and could be finished, all 1,020 times |
 | **Connections between machines survive** | The app's one connection to the database, never opened again by the app, had 0 errors in 1,020 rounds |
 | **It works on another server, not only the same one** | 48 restores on newly made servers with their own virtax and keys: 18 went on with their memory. **30 could not, because the processor differed**: each was refused with the reason, and then started from its disks when told to, with every order that was in the backup ([results](proof/github-new-server-2026-12-28.jsonl)) |
 | **Large machines too** | 10 GB of memory with 6 GB of random data in it, and 6 GB more on disk: every byte the same, paused for 0.23 s ([results](proof/github-big-machines-2026-12-28.jsonl)) |
-| **Customers hardly notice a backup** | All machines stand still together for 0.25 s (median of 1,020; longest 0.93 s) |
+| **Customers hardly notice a backup** | All machines stand still together for 0.25 s (median of 1,020; longest 0.93 s) on virtax 0.1.23, and for 0.17 s (median of 208; longest 0.36 s) on 0.1.26 |
 | **Seconds are lost, not hours** | A backup every 5 s, with test starts beside it: 14 backups in 70 s, each done in 2.4 to 3.5 s ([log](proof/every-5-seconds-2026-12-28.log)). virtax's pool limits for how long: see [What it costs](#what-it-costs) |
 | **A backup is known to work before it is needed** | Lifeboat starts a cut-off copy of it and looks. 42 of 42 proved good in 20 minutes on a schedule ([log](proof/schedule-2026-12-27.log)) |
 | **A damaged or changed backup is refused** | 2,736 changes to a store: every one that touched something a backup needs was refused ([test](tests/attacks.rs)) |
@@ -431,7 +434,21 @@ Every number links to the raw results, and the tests can be run again by anyone 
 | A machine of 10 GB, 12 GB of it random | Backup 233.5 s, paused 0.23 s, restore 243.4 s, every byte the same |
 | A machine of 4 GB, 4 GB of random data | Backup 43.3 s, paused 0.12 s, restore 57.3 s, every byte the same |
 
-**A real server, deleted.** The same day, with two servers at [boxd](https://boxd.sh) and the backups in Cloudflare R2. Lifeboat 0.2.0 was installed with the one line above ([log](proof/real-server-deleted-2026-12-28.log), [script](proof/lose-a-server.sh)).
+**On virtax 0.1.26.** Measured on 29 December 2026, the day it was released, in the same way ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52589393094), [results](proof/github-virtax-0.1.26-2026-12-29.jsonl)). A fourth machine was switched off this time.
+
+| What | Result |
+|---|---|
+| Rounds that were right in everything | 208 of 208 |
+| Time to bring the server back | 13.0 s at best, 17.8 s in the middle, 22.3 s at worst |
+| Time for a backup | 4.7 to 10.5 s, 8.0 s in the middle |
+| How long the machines stood still | 0.09 to 0.36 s, 0.17 s in the middle |
+| The same, in backups of the same machines seconds apart, 96 of them | 0.11 to 0.59 s, 0.21 s in the middle |
+| Orders counted after the restores | 249,599, none missing |
+| The switched-off machine | Switched off after each of the 208 restores. At the end it was started on each of the 16 servers, and its files were the same |
+| A machine of 10 GB, 12 GB of it random | Backup 135.1 s, paused 0.07 s, restore 199.8 s, every byte the same |
+| Backups made on 0.1.23, brought back on new servers with 0.1.26 ([results](proof/github-from-0.1.23-to-0.1.26-2026-12-29.jsonl)) | 5 of 37 went on with their memory, in 22.8 to 23.5 s. 32 were refused, with the missing features named, and started from their disks with `--or-fresh`. In one of these the model had the same name, but that server offered fewer features |
+
+**A real server, deleted.** On 28 December, with two servers at [boxd](https://boxd.sh) and the backups in Cloudflare R2. Lifeboat 0.2.0 was installed with the one line above ([log](proof/real-server-deleted-2026-12-28.log), [script](proof/lose-a-server.sh)).
 
 | When (UTC) | What |
 |---|---|
@@ -443,7 +460,7 @@ Every number links to the raw results, and the tests can be run again by anyone 
 
 What this does not show: the new server was ready and waiting, with virtax on it and the same model of processor. The orders of the 54 s between the last backup and the deletion are gone, as they would be: what is lost is the time since the last backup. The log's `all good: false` comes from the script expecting this shop's unfinished purchase to be still open. It had been finished in an earlier test, and its row was there before and after.
 
-**In a bucket.** Measured the same day in Frankfurt with an S3 storage on the same server.
+**In a bucket.** Measured on 28 December in Frankfurt with an S3 storage on the same server.
 
 | What | Result |
 |---|---|
@@ -536,7 +553,7 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 | On another processor virtax started machines anew, without their memory, and `restore` called that a success | Refused, unless you ask for it with `--or-fresh`, and then marked `STARTED FRESH` |
 | One restore took 36 minutes, waiting for a registry | Limits on every wait, and three registries |
 | After 23 proofs in one process virtax no longer reached two machines | Lifeboat never stands between virtax and a machine that runs |
-| On virtax 0.1.26 the machines stood still for over 2 seconds in some backups: Lifeboat waited until virtax had stored the points | They go on once their moment is fixed, on every version |
+| On virtax 0.1.26 the machines stood still for over 2 seconds in some backups: Lifeboat waited until virtax had stored the points | They go on once their moment is fixed, and nearly all is stored before they are paused: 0.36 s at most in 208 rounds |
 | A machine that had been switched off came back running: virtax calls a new machine stopped for an instant before it starts it | It is kept from starting until virtax itself wants it stopped. Each test round looks |
 | Killed at the wrong moment, a machine stayed paused | It goes on by itself, or at the next backup |
 
@@ -580,6 +597,7 @@ The closest projects:
 |---|---|
 | virtax points and copies | Stay in the same pool |
 | [Ferry](https://github.com/iftikar0016/ferry) | The closest project. It turns a running machine into an encrypted link that a browser or another cluster can go on from, or moves it, and also sends only what changed. Ferry is for sharing and moving one machine. Lifeboat is for losing the server: all machines at one moment, with the connections between them, a history of backups under one key, a check that says when any of them is missing or was changed, and a test start of each one |
+| [OpenVault](https://github.com/anandh8x/openvault) | Also off-site and encrypted, with a command that removes old backups, which Lifeboat does not have. It saves disks, so machines start again after a restore (29 December 2026). Lifeboat brings back the memory and the running programs too, and all machines of one moment |
 | Backup programs inside a machine | Copy files, not running programs |
 
 Ferry showed before us that a machine can go on in another virtax cluster with its memory. The code here is our own; the credit for being first is Ferry's.
