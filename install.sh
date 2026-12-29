@@ -22,7 +22,9 @@ main() {
   "$work/lifeboat" --version >/dev/null || fail "it does not run on this system"
   $as install -m 755 "$work/lifeboat" "$to/lifeboat"
   echo "installed $("$to/lifeboat" --version) in $to"
-  command -v vx >/dev/null || echo "note: lifeboat needs virtax's own command, vx, and it is not found here"
+  PATH="$PATH:/usr/local/bin:$HOME/.local/bin:/root/.local/bin"
+  command -v vx >/dev/null || echo "note: lifeboat needs virtax's own command here too. This installs it:
+  curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | VIRTAX_INSTALL_DIR=$to sh"
   echo "next: https://github.com/Milliebanned/lifeboat#how-to-run-it"
 }
 # Only now, so that half a download does nothing.

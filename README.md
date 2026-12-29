@@ -567,13 +567,15 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 |---|---|
 | An agent restored a backup 3 minutes older than the newest, because only the older one was proved | Lifeboat tells agents to take the newest: a restore checks all of it first |
 | Backups one right after another: after 107 of them, in under 5 minutes, virtax's pool was full, and the database machine **stayed paused** ([log](proof/non-stop-until-full-2026-12-28.txt), where lines without times are failures) | Lifeboat looks for room first and refuses while everything still runs |
-| `restore` met a stopped machine of the same name, passed it over, and said that the whole server ran | It says `NOT RESTORED`, and why |
+| `restore` met a switched-off machine of the same name, passed it over, and said that the whole server ran | It says `NOT RESTORED`, and why |
 | A database that wrote for 50 minutes without a backup could not be backed up any more: virtax had given back an old piece of its log, and Lifeboat took the leftover for damage | Leftovers are told from what is in use. What is missing is still refused ([test](tests/attacks.rs)) |
 | On another processor virtax started machines anew, without their memory, and `restore` called that a success | Refused, unless you ask for it with `--or-fresh`, and then marked `STARTED FRESH` |
 | One restore took 36 minutes, waiting for a registry | Limits on every wait, and three registries |
 | After 23 proofs in one process virtax no longer reached two machines | Lifeboat never stands between virtax and a machine that runs |
 | On virtax 0.1.26 the machines stood still for over 2 seconds in some backups: Lifeboat waited until virtax had stored the points | They go on once their moment is fixed, and nearly all is stored before they are paused: 0.36 s at most in 208 rounds |
 | A machine that had been switched off came back running: virtax calls a new machine stopped for an instant before it starts it | It is kept from starting until virtax itself wants it stopped. Each test round looks |
+| An agent over ssh, and the systemd service, did not find `vx` where virtax's own installer puts it for root. Our test servers had it elsewhere | Lifeboat finds it there, and otherwise says how to install it. [A test](proof/rounds/readme.sh) now follows this README word for word, by hand, as a service and as an agent |
+| `lifeboat verify db` did not take a machine's name, although this README said so | It does |
 | Killed at the wrong moment, a machine stayed paused | It goes on by itself, or at the next backup |
 
 ## How it uses virtax
@@ -592,6 +594,8 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 - Each object is bound to its store, its kind and its name, so one put in another's place does not open.
 - Each backup names the contents of the one before it, and a whole server's record names the contents of its machines' backups, so one in the middle cannot be removed or exchanged unnoticed.
 - The server remembers its newest backup beside the key (`.last`), so it is missed when it is gone.
+- Only root can read the key and what a restore or `extract` lays out on the disk. Lifeboat warns when others can read the key.
+- The libraries it is built from are compared with the [list of known holes](https://rustsec.org) at every change ([runs](https://github.com/Milliebanned/lifeboat/actions/workflows/versions.yml)).
 
 **What it cannot see:** on a new server without that `.last` file, a store whose newest backups were removed looks like an older, sound store. Whoever can write to the store can also delete it: keep it where the server cannot delete, or keep a second copy. Whoever holds the store sees how many objects there are, their sizes and times.
 
