@@ -22,9 +22,8 @@ use crate::region::Region;
 use crate::store::Store;
 use crate::virtax::{listed, run, text, vx, within};
 
-/// Where virtax's monitors keep the assets their machines see. Each later capture of the machine reads its assets there,
-/// so they stay when the restore is done. virtax names them by what they hold.
-const ASSETS: &str = "/run/virtax/assets/seen";
+/// Where virtax's monitors keep the assets their machines see: the first since virtax 0.1.24, the second before.
+const ASSETS: [&str; 2] = ["/var/lib/virtax/vmm-assets", "/run/virtax/assets"];
 const MIB: u64 = 1 << 20;
 /// The most that is written to a disk in one go, in MiB.
 const STRETCH: u64 = 32;
@@ -436,7 +435,7 @@ impl Prepared<'_> {
     let assets = match &backup.assets {
         None => None,
         Some(it) => {
-            let file = Path::new(ASSETS).join(format!("{}.assets", it.name));
+            let file = assets_kept(Path::new("/proc"), &ASSETS)?.join("seen").join(format!("{}.assets", it.name));
             keep(&folder.0.join(format!("assets-{}", it.name)), &file)?;
             Some((it.name.clone(), file))
         }
@@ -710,6 +709,27 @@ fn lay(memory: &Path, size: u64, region: &str) -> Result<()> {
     Ok(())
 }
 
+/// The folder in which this server's monitors keep assets. Each later capture of a machine reads its assets there, so they
+/// stay when the restore is done, and virtax removes what no machine needs. virtax names them by what they hold.
+fn assets_kept(processes: &Path, usual: &[&str]) -> Result<PathBuf> {
+    for entry in fs::read_dir(processes)?.flatten() {
+        // Most entries are no processes, and one may end meanwhile.
+        let Ok(line) = fs::read(entry.path().join("cmdline")) else { continue };
+        let mut words = line.split(|byte| *byte == 0).filter_map(|word| std::str::from_utf8(word).ok());
+        if words.next().and_then(|program| Path::new(program).file_name()) != Some("virtax-worker".as_ref()) {
+            continue;
+        }
+        while let Some(word) = words.next() {
+            let told = if word == "--vmm-assets" { words.next() } else { word.strip_prefix("--vmm-assets=") };
+            if let Some(told) = told.filter(|told| !told.is_empty()) {
+                return Ok(told.into());
+            }
+        }
+    }
+    let found = usual.iter().map(Path::new).find(|folder| folder.is_dir());
+    Ok(found.or(usual.last().map(Path::new)).context("no folder")?.to_owned())
+}
+
 /// Puts a file where it stays, whole or not at all, unless it is there. Its holes stay holes.
 fn keep(from: &Path, to: &Path) -> Result<()> {
     if to.exists() {
@@ -831,6 +851,25 @@ mod tests {
         file.write_all_at(&vec![1; (40 * MIB) as usize], 100 * MIB).unwrap();
         file.write_all_at(&vec![0; MIB as usize], 60 * MIB).unwrap();
         assert_eq!(stretches(&file).unwrap(), [(3, 2), (50, 1), (100, 32), (132, 8)]);
+    }
+
+    #[test]
+    fn assets_go_where_this_virtax_keeps_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old, processes) = (dir.path().join("new"), dir.path().join("old"), dir.path().join("proc"));
+        fs::create_dir_all(processes.join("7")).unwrap();
+        fs::create_dir_all(processes.join("8")).unwrap();
+        fs::write(processes.join("8/cmdline"), "vim\0--vmm-assets\0/not/this\0").unwrap();
+        let usual = [new.to_str().unwrap(), old.to_str().unwrap()];
+        assert_eq!(assets_kept(&processes, &usual).unwrap(), old);
+        fs::create_dir(&old).unwrap();
+        assert_eq!(assets_kept(&processes, &usual).unwrap(), old);
+        fs::create_dir(&new).unwrap();
+        assert_eq!(assets_kept(&processes, &usual).unwrap(), new);
+        for said in ["--vmm-assets\0/mnt/nvme\0", "--held\0/x\0--vmm-assets=/mnt/nvme\0"] {
+            fs::write(processes.join("7/cmdline"), format!("/usr/bin/virtax-worker\0{said}")).unwrap();
+            assert_eq!(assets_kept(&processes, &usual).unwrap(), Path::new("/mnt/nvme"));
+        }
     }
 
     #[test]
