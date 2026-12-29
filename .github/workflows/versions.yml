@@ -1,0 +1,46 @@
+# Lifeboat against virtax's releases: every day against the newest one, and at every change of the code against all that are
+# named here. A whole server is backed up, proved, wiped and brought back, several times on each. One bad round fails the run.
+name: versions
+on:
+  schedule: [{ cron: "17 5,17 * * *" }]
+  push:
+    branches: [main, "virtax-*"]
+    paths: ["src/**", "tests/**", "Cargo.*", "proof/rounds/**", ".github/workflows/versions.yml"]
+  workflow_dispatch:
+    inputs:
+      versions: { description: "virtax releases, as JSON; \"\" is the newest", default: "[\"\"]" }
+      rounds: { description: "Rounds on each", default: "3" }
+permissions: { contents: read }
+concurrency: { group: "versions-${{ github.ref }}-${{ github.event_name }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo build --release --locked && cargo test --locked
+      - uses: actions/upload-artifact@v4
+        with: { name: lifeboat, path: target/release/lifeboat, retention-days: 7 }
+  virtax:
+    needs: build
+    name: "virtax ${{ matrix.v || 'newest' }}"
+    strategy:
+      fail-fast: false
+      matrix: { v: "${{ fromJSON(github.event_name == 'push' && '[\"0.1.23\",\"0.1.24\",\"0.1.25\",\"0.1.26\",\"\"]' || inputs.versions || '[\"\"]') }}" }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env: { VIRTAX: "${{ matrix.v }}", ROUNDS: "${{ inputs.rounds || '3' }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: lifeboat, path: /tmp/lifeboat }
+      - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
+      - run: proof/rounds/rounds.sh "$ROUNDS" 1 /tmp/out
+      - name: Every round was right, and the last server's backup proves good
+        run: |
+          jq -se --argjson n "$ROUNDS" 'length == $n and all(.good)' /tmp/out/rounds-1.jsonl
+          . proof/rounds/common.sh; L backup; L prove; L verify
+      - run: proof/rounds/times.sh /tmp/out
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "virtax-${{ matrix.v || 'newest' }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }
