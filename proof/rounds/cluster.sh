@@ -2,7 +2,7 @@
 # Makes a fresh GitHub runner (ubuntu-26.04, with /dev/kvm) a virtax server of its own: control, worker and ingress in one.
 # Writes ~/virtax-one/env.sh, which says how `vx` reaches it. The runner and its key are gone when the job ends.
 set -euo pipefail
-V=0.1.23; POOL=${POOL:-40GiB}
+V=0.1.26; POOL=${POOL:-40GiB}
 sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
 sudo apt-get update -qq
 for p in openssh-server jq "linux-headers-$(uname -r)" "linux-modules-extra-$(uname -r)"; do
@@ -12,8 +12,8 @@ mkdir -p ~/virtax-one ~/.local/bin; cd ~/virtax-one
 B=https://storage.googleapis.com/virtax-releases/releases/$V
 curl -fsSL --retry 3 $B/virtax-install-linux-x86_64 -o virtax-install; curl -fsSL --retry 3 $B/vx-linux-x86_64.tar.gz -o vx.tar.gz
 sha256sum --check --quiet <<'S'
-4e10088dfc33aed08749c3e75c5b221eb388f623511b0565de71e08b9ac391ce  virtax-install
-2de20d30af441a3725b54acb089c63dfa21a9fdabd0e3d5f002e483e552a66be  vx.tar.gz
+8a895a834073f318dad1214093788c3305e1012e605f655cf14bce82c554c8c2  virtax-install
+565860f1efb518142ae15c1888201f01514f03844a3966995a6276adf291c814  vx.tar.gz
 S
 chmod +x virtax-install; tar -xzf vx.tar.gz vx; mv vx ~/.local/bin/
 # The installer reaches its own server over ssh: one that only listens here.
