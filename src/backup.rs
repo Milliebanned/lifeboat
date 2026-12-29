@@ -96,7 +96,8 @@ pub struct Wanted {
     pub machine_name: String,
     pub point: serde_json::Value,
     pub described: Described,
-    pub point_id: String,
+    /// None for a machine that is switched off: it has only its disks.
+    pub point_id: Option<String>,
     pub memory: (u64, Vec<String>),
     /// The block's name, the size and the layers from the bottom up.
     pub disks: Vec<(String, u64, Vec<String>)>,
@@ -210,11 +211,15 @@ pub fn take(store: &Store, pool: &Pool, wanted: Wanted, taken: u64) -> Result<(B
         }
         disks.push(Image { name: block.clone(), size: *size, layers: stored });
     }
-    let read = pool.state(&wanted.point_id)?;
     let one = |name: &str, part: Id| vec![Layer { name: name.to_owned(), part }];
-    let state =
-        Image { name: String::new(), size: read.size, layers: one(&wanted.point_id, writer.write(&read.bytes)?) };
-    let assets = match &read.assets {
+    let mut state = Image { name: String::new(), size: 0, layers: Vec::new() };
+    let mut seen = None;
+    if let Some(point) = &wanted.point_id {
+        let read = pool.state(point)?;
+        state = Image { name: String::new(), size: read.size, layers: one(point, writer.write(&read.bytes)?) };
+        seen = read.assets;
+    }
+    let assets = match &seen {
         None => None,
         Some(assets) => Some(Image {
             name: assets.name.clone(),
@@ -265,8 +270,16 @@ impl Backup {
         [&self.memory, &self.state].into_iter().chain(&self.assets).chain(&self.disks)
     }
 
+    /// Whether the machine was switched off: it has its disks, and no memory to go on from.
+    #[must_use]
+    pub fn off(&self) -> bool {
+        self.memory.layers.is_empty() && self.state.layers.is_empty() && self.assets.is_none()
+    }
+
     fn sound(&self) -> Result<()> {
-        ensure!(!self.memory.layers.is_empty() && !self.state.layers.is_empty(), "a backup without memory or state");
+        let off = self.off() && self.described.machine["phase"] == "stopped" && !self.disks.is_empty();
+        let on = !self.memory.layers.is_empty() && !self.state.layers.is_empty();
+        ensure!(on || off, "a backup without memory or state");
         for (index, disk) in self.disks.iter().enumerate() {
             let sound = !disk.name.is_empty() && disk.name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
             ensure!(sound, "{:?} is no name of a disk", disk.name);
@@ -291,8 +304,11 @@ impl Backup {
         // A machine's memory holds its secrets: only the owner may look in.
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&making)?;
         let written = (|| -> Result<u64> {
-            let mut bytes = lay(store, &self.memory, &making.join("memory"))?;
-            bytes += lay(store, &self.state, &making.join("state"))?;
+            let mut bytes = 0;
+            if !self.off() {
+                bytes += lay(store, &self.memory, &making.join("memory"))?;
+                bytes += lay(store, &self.state, &making.join("state"))?;
+            }
             if let Some(assets) = &self.assets {
                 bytes += lay(store, assets, &making.join(format!("assets-{}", assets.name)))?;
             }

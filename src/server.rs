@@ -65,7 +65,7 @@ impl Outside {
             let mut devices = machines.iter().flat_map(|it| it["shape"]["devices"].as_array().into_iter().flatten());
             devices.any(|device| device["disk"] == disk["id"])
         };
-        let lifeboats = |disk: &Value| disk["name"].as_str().is_some_and(|name| name == READY || crate::prove::passing(name));
+        let lifeboats = |disk: &Value| disk["name"].as_str().is_some_and(|name| name == READY || crate::prove::passing(name) || name.starts_with(crate::virtax::PASSING));
         // The disks of points are frozen; they are no machine's loss. Nor are lifeboat's own.
         for disk in all(&["disk"])?.iter().filter(|disk| disk["frozen"] != true && !lifeboats(disk) && !used(disk)) {
             let name = text(disk, "name").or_else(|_| text(disk, "id"))?;
@@ -153,6 +153,7 @@ fn twin(ours: &Value, here: &Value) -> Option<Came> {
     let (id, phase) = (text(found, "id").ok()?, text(found, "phase").ok()?);
     Some(match phase.as_str() {
         "running" | "paused" => Came::Here(id),
+        "stopped" if ours["phase"] == "stopped" => Came::Here(id),
         _ => Came::Not(anyhow::anyhow!("a machine of that name is here already and is {phase}: start it with `vx machine start {id}`, or remove it and run this again")),
     })
 }

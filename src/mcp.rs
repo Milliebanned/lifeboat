@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 /// The versions of the protocol whose messages are the same for what is done here.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const TOLD: &str = "Lifeboat backs up every running machine of a virtax server, memory and disks, to a store away from it. \
+const TOLD: &str = "Lifeboat backs up every machine of a virtax server, memory and disks, and those that are switched off with their disks, to a store away from it. \
 Use `list` first: it says which backups there are, when each was taken, and whether it was proved. What happened after a backup was taken is not in it. `backup` makes a new one and pauses the \
 machines for a fraction of a second. `prove` starts a cut-off copy of a backup and removes it again: it is the only way to \
 know that a backup works. `verify` reads a backup back and finds what is missing or was changed. When a server was lost, `restore` the newest \

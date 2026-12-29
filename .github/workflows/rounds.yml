@@ -41,8 +41,6 @@ jobs:
       - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
       - run: proof/rounds/rounds.sh "$ROUNDS" ${{ matrix.n }} /tmp/out
         env: { ROUNDS: "${{ inputs.rounds }}" }
-      - run: proof/rounds/times.sh /tmp/out
-        if: always()
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "same-server-${{ matrix.n }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }

@@ -47,9 +47,9 @@ jobs:
       - name: Every round was right, and the last server's backup proves good
         run: |
           jq -se --argjson n "$ROUNDS" 'length == $n and all(.good)' /tmp/out/rounds-1.jsonl
-          . proof/rounds/common.sh; L backup; L prove; L verify
-      - run: proof/rounds/times.sh /tmp/out
-        if: always()
+          jq -e '.purchase_open_since_before_round_1_finished and .switched_off_machine == {started_in_all:2, files_are_the_same:true}' /tmp/out/end-1.json
+          . proof/rounds/common.sh; vx machine stop --force --wait "$(id archive)" >/dev/null; L backup; L prove | tee proved; L verify
+          grep -q 'good  archive: it was switched off' proved
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "virtax-${{ matrix.v || 'newest' }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }

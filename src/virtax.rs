@@ -130,6 +130,18 @@ fn is_cut(before: &Chain, now: &Chain) -> bool {
     now.own != before.own
 }
 
+/// A copy of a disk that is removed again when this ends. Virtax makes one by freezing what the disk holds: nothing is
+/// copied, and a disk that nobody wrote to since has no new layer after it.
+pub struct Copied(String);
+
+impl Drop for Copied {
+    fn drop(&mut self) {
+        if let Err(error) = run("vx", &["disk", "remove", &self.0]) {
+            eprintln!("a copy of a disk, {}, stays behind until the next backup: {error:#}", self.0);
+        }
+    }
+}
+
 /// The pieces virtax hands out its pool in.
 const SEGMENT: u64 = 64 << 20;
 /// What is left alone over what virtax keeps for itself.
@@ -150,18 +162,47 @@ fn room(pool: &Value, disks: usize, freezes: u64) -> Result<u64> {
     Ok(left / (SEGMENT * freezes * u64::try_from(disks.max(1))?))
 }
 
-/// The frozen layers of a disk from the bottom up, and how many segments of the pool each has.
-fn layers(said: &str) -> Result<Vec<(String, usize)>> {
+/// The frozen layers of a disk from the bottom up, and how many segments of the pool each has. A new copy of a disk may have
+/// a live layer as well, to which nobody has written.
+fn layers(said: &str, copy: bool) -> Result<Vec<(String, usize)>> {
     let rows = said.lines().skip_while(|line| !line.starts_with("LAYER")).skip(1).filter(|line| !line.trim().is_empty());
     let mut found = Vec::new();
+    let mut live = false;
     for row in rows {
         let fields: Vec<_> = row.split_whitespace().collect();
         let [name, is, whole, segments] = fields[..] else { bail!("virtax-control says something new: {row}") };
-        ensure!(is == "frozen" && whole == "yes", "layer {name} of a point's disk is {is}, whole: {whole}");
+        ensure!(!live, "layer {name} lies over a live one");
+        if copy && is == "live" && segments == "0" {
+            live = true;
+            continue;
+        }
+        ensure!(is == "frozen" && whole == "yes", "layer {name} of a disk is {is}, whole: {whole}");
         found.push((name.to_owned(), segments.parse()?));
     }
     ensure!(!found.is_empty(), "virtax-control names no layers of the disk");
     Ok(found)
+}
+
+/// A machine that is switched off, by its name, and copies of the disks in its blocks.
+type Off<'a> = (String, &'a Value, Vec<(String, Copied)>);
+
+/// Copies the disks of a machine that is switched off. It stays off, and its own disks stay as they are.
+fn copy(machine: &Value) -> Result<Vec<(String, Copied)>> {
+    let called = format!("--name={PASSING}{}", std::process::id());
+    let devices = machine["shape"]["devices"].as_array().context("virtax names no devices")?;
+    let mut copies = Vec::new();
+    for device in devices.iter().filter(|device| device["kind"] == "block") {
+        let made = vx(&["disk", "copy", &text(device, "disk")?, &called, "--json"])?;
+        copies.push((text(device, "name")?, Copied(text(&made, "id")?)));
+    }
+    ensure!(!copies.is_empty(), "it has no disk");
+    for (_, copy) in &copies {
+        within(STILL, &["disk", "wait", &copy.0])?;
+    }
+    // Of a machine that ran meanwhile, the disks may be of different moments.
+    let now = text(&vx(&["machine", "get", &text(machine, "id")?, "--json"])?, "phase")?;
+    ensure!(now == "stopped", "it is {now} now; the next backup has it");
+    Ok(copies)
 }
 
 /// Everything the machine is made of, as long as it is still what the point froze.
@@ -219,14 +260,18 @@ impl Virtax {
     /// When there is no machine to capture, or one of them cannot be captured.
     pub fn capture_all(&self, pool: &Path, lately: bool) -> Result<Moment> {
         let all = vx(&["machine", "list", "--json"])?;
-        let (mut machines, mut left_out) = (Vec::new(), Vec::new());
+        let (mut machines, mut off, mut left_out) = (Vec::new(), Vec::new(), Vec::new());
         for machine in listed(&all) {
             let (name, phase) = (text(machine, "name").unwrap_or_default(), text(machine, "phase")?);
             if crate::prove::passing(&name) {
                 continue;
             }
+            if phase == "stopped" {
+                off.push((name, machine));
+                continue;
+            }
             let why = match self.chain(&text(machine, "id")?) {
-                _ if phase != "running" && phase != "paused" => format!("it is {phase}, and only running machines are backed up"),
+                _ if phase != "running" && phase != "paused" => format!("it is {phase}; machines that run, are paused or are switched off are backed up"),
                 Err(error) => format!("{error:#}"),
                 Ok(_) => {
                     machines.push(machine);
@@ -235,7 +280,21 @@ impl Virtax {
             };
             left_out.push((format!("the machine {name}"), why));
         }
-        ensure!(!machines.is_empty(), "no machine runs here");
+        // They do not change, so they need not be of the same moment as the others.
+        let mut still_off = Vec::new();
+        for (name, machine) in off {
+            match copy(machine) {
+                Ok(copies) => still_off.push((name, machine, copies)),
+                Err(error) => left_out.push((format!("the machine {name}, which is switched off"), format!("{error:#}"))),
+            }
+        }
+        ensure!(!machines.is_empty() || !still_off.is_empty(), "there is no machine here to back up");
+        if machines.is_empty() {
+            let pool = Pool::open(pool)?;
+            let off = self.switched_off(still_off, &pool, &mut left_out);
+            ensure!(!off.is_empty(), "no machine here could be backed up: {left_out:?}");
+            return Ok(Moment { machines: Vec::new(), off, left_out, pool, held_still: Duration::ZERO, more: u64::MAX });
+        }
         let disks = machines.iter().flat_map(|machine| machine["shape"]["devices"].as_array().into_iter().flatten());
         let disks = disks.filter(|device| device["disk"].is_string()).count();
         let more = room(&vx(&["cluster", "pool", "--json"])?, disks, if lately { 1 } else { 2 })?;
@@ -268,7 +327,8 @@ impl Virtax {
             let wanted = begun.iter().zip(memories).map(|(one, memory)| self.wanted(one, memory, &pool));
             let wanted = wanted.collect::<Result<Vec<_>>>()?;
             let machines = begun.into_iter().map(|one| one.point).zip(wanted).collect();
-            return Ok(Moment { machines, left_out, pool, held_still, more: more - 1 });
+            let off = self.switched_off(still_off, &pool, &mut left_out);
+            return Ok(Moment { machines, off, left_out, pool, held_still, more: more - 1 });
         }
         bail!("somebody else kept capturing the machines at the same time; try again")
     }
@@ -284,9 +344,14 @@ impl Virtax {
         if let Ok(_alone) = crate::restore::alone() {
             crate::handover::put_back(Path::new(crate::handover::MONITORS))?;
         }
+        let alive = |process: u32| Path::new(&format!("/proc/{process}")).exists();
+        for disk in listed(&vx(&["disk", "list", "--json"])?) {
+            if left_behind(&text(disk, "name").unwrap_or_default(), alive) {
+                drop(Copied(text(disk, "id")?));
+            }
+        }
         for point in listed(&vx(&["point", "list", "--json"])?) {
             let (name, of) = (text(point, "name").unwrap_or_default(), text(point, "of").unwrap_or_default());
-            let alive = |process: u32| Path::new(&format!("/proc/{process}")).exists();
             if left_behind(&name, alive) && self.chain(&of).is_ok() {
                 drop(Point(text(point, "id")?));
             }
@@ -321,28 +386,63 @@ impl Virtax {
         Ok(captured(&begun.before, &self.chain(&begun.id)?))
     }
 
+    /// What the machines that are switched off are made of, once their disks are copied. One of which that cannot be said
+    /// does not keep the others from being backed up.
+    fn switched_off(&self, all: Vec<Off>, pool: &Pool, left_out: &mut Vec<(String, String)>) -> Vec<(Vec<Copied>, Wanted)> {
+        let mut found = Vec::new();
+        for (name, machine, copies) in all {
+            match self.wanted_off(&name, machine, &copies, pool) {
+                Ok(wanted) => found.push((copies.into_iter().map(|(_, copy)| copy).collect(), wanted)),
+                Err(error) => left_out.push((format!("the machine {name}, which is switched off"), format!("{error:#}"))),
+            }
+        }
+        found
+    }
+
+    fn wanted_off(&self, name: &str, machine: &Value, copies: &[(String, Copied)], pool: &Pool) -> Result<Wanted> {
+        let id = text(machine, "id")?;
+        let disks = copies.iter().map(|(block, copy)| self.frozen(block.clone(), &copy.0, pool, true)).collect::<Result<_>>()?;
+        let mut described = describe(&id, machine)?;
+        // It may have been switched on since; its disks were copied while it was off.
+        described.machine["phase"] = machine["phase"].clone();
+        Ok(Wanted {
+            described,
+            machine: id,
+            machine_name: name.to_owned(),
+            point_id: None,
+            point: Value::Null,
+            memory: (0, Vec::new()),
+            disks,
+        })
+    }
+
+    /// The block's name, and the size and layers of the disk in it.
+    fn frozen(&self, block: String, volume: &str, pool: &Pool, copy: bool) -> Result<(String, u64, Vec<String>)> {
+        let size = vx(&["disk", "get", volume, "--json"])?["size"].as_u64().context("no size of a disk is said")?;
+        let control = self.control.to_str().context("a strange path")?;
+        let layers = layers(&run("virtax-control", &["--config", control, "layers", volume])?, copy)?;
+        for (layer, granted) in &layers {
+            let here = pool.segments(layer);
+            // More is no harm: virtax gives back pieces of a log that nothing reads any more, and their headers stay
+            // until the place is used again. What the layer's own map names is what is read, and is checked.
+            ensure!(here >= *granted, "virtax gave layer {layer} {granted} segments, and the pool has {here}");
+        }
+        Ok((block, size, layers.into_iter().map(|(layer, _)| layer).collect()))
+    }
+
     fn wanted(&self, begun: &Begun, memory: Vec<String>, pool: &Pool) -> Result<Wanted> {
         let said = vx(&["point", "get", begun.point.id(), "--json"])?;
         ensure!(said["ready"].as_bool() == Some(true), "the point is not ready");
         let mut disks = Vec::new();
         for disk in said["disks"].as_array().context("the point names no disks")? {
             let (volume, block) = (text(disk, "disk")?, text(disk, "name")?);
-            let size = vx(&["disk", "get", &volume, "--json"])?["size"].as_u64().context("no size of a disk is said")?;
-            let control = self.control.to_str().context("a strange path")?;
-            let layers = layers(&run("virtax-control", &["--config", control, "layers", &volume])?)?;
-            for (layer, granted) in &layers {
-                let here = pool.segments(layer);
-                // More is no harm: virtax gives back pieces of a log that nothing reads any more, and their headers stay
-                // until the place is used again. What the layer's own map names is what is read, and is checked.
-                ensure!(here >= *granted, "virtax gave layer {layer} {granted} segments, and the pool has {here}");
-            }
-            disks.push((block, size, layers.into_iter().map(|(layer, _)| layer).collect()));
+            disks.push(self.frozen(block, &volume, pool, false)?);
         }
         Ok(Wanted {
             described: describe(&begun.id, &said)?,
             machine: begun.id.clone(),
             machine_name: begun.name.clone(),
-            point_id: begun.point.id().to_owned(),
+            point_id: Some(begun.point.id().to_owned()),
             point: said,
             memory: (begun.before.size, memory),
             disks,
@@ -353,6 +453,8 @@ impl Virtax {
 /// All machines of a server, captured at one moment.
 pub struct Moment {
     pub machines: Vec<(Point, Wanted)>,
+    /// The machines that are switched off, with the copies their disks are read from.
+    pub off: Vec<(Vec<Copied>, Wanted)>,
     /// What is not in it, and why.
     pub left_out: Vec<(String, String)>,
     pub pool: Pool,
@@ -363,7 +465,7 @@ pub struct Moment {
 }
 
 /// What the name of a point begins with that lifeboat removes again, before the number of its process.
-const PASSING: &str = "lifeboat-passing-";
+pub(crate) const PASSING: &str = "lifeboat-passing-";
 
 fn left_behind(name: &str, alive: impl Fn(u32) -> bool) -> bool {
     name.strip_prefix(PASSING).and_then(|process| process.parse().ok()).is_some_and(|process| !alive(process))
@@ -545,10 +647,15 @@ mod tests {
 
     #[test]
     fn a_disk_with_a_layer_that_is_not_whole_is_refused() {
-        let said = |rows: &str| layers(&format!("DISK\td\nOPEN\t-\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n{rows}"));
+        let of = |rows: &str, copy: bool| layers(&format!("DISK\td\nOPEN\t-\nHELD\t-\nLAYER\tIS\tWHOLE\tSEGMENTS\n{rows}"), copy);
+        let said = |rows: &str| of(rows, false);
         assert_eq!(said("a\tfrozen\tyes\t2\nb\tfrozen\tyes\t1\n").unwrap(), [("a".into(), 2), ("b".into(), 1)]);
         assert!(said("a\tfrozen\tno\t2\n").is_err());
         assert!(said("a\tlive\t-\t1\n").is_err());
         assert!(said("").is_err());
+        assert!(said("a\tfrozen\tyes\t2\nb\tlive\t-\t0\n").is_err());
+        assert_eq!(of("a\tfrozen\tyes\t2\nb\tlive\t-\t0\n", true).unwrap(), [("a".into(), 2)], "a copy nobody wrote to");
+        assert!(of("a\tfrozen\tyes\t2\nb\tlive\t-\t1\n", true).is_err(), "somebody wrote to the copy");
+        assert!(of("a\tfrozen\tno\t2\nb\tlive\t-\t0\n", true).is_err());
     }
 }

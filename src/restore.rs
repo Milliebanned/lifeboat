@@ -52,6 +52,8 @@ pub struct Restored {
     pub addresses: Vec<String>,
     /// Whether it seems to have been started anew, and not to have gone on.
     pub anew: bool,
+    /// Whether it was switched off, and is so again.
+    pub off: bool,
     /// Why virtax could not let it go on from its memory, where it said so.
     pub because: Option<String>,
     /// How long each part took.
@@ -431,6 +433,15 @@ impl Prepared<'_> {
     let (mut told, first) = arguments(&machine, boot)?;
     crate::go_on()?;
     let boot = &disks.iter().find(|(block, _)| *block == first).context("the boot disk is not in the backup")?.1;
+    // If this is killed here, virtax starts the machine anew from its disk. It must not look as if it had come back.
+    told.splice(0..0, ["machine", "create", boot, "--json", &format!("--name={name}{UNFINISHED}")].map(str::to_owned));
+    let told: Vec<_> = told.iter().map(String::as_str).collect();
+    if backup.off() {
+        let id = leave_off(boot, &told, &mut made)?;
+        took.push(("make it, and leave it off", since.elapsed()));
+        let restored = finished(&id, &machine, &name)?;
+        return Ok((Restored { id, name, addresses: restored, anew: false, off: true, because: None, took }, made));
+    }
     let (memory, size) = (folder.0.join("memory"), backup.memory.size);
     let assets = match &backup.assets {
         None => None,
@@ -447,9 +458,6 @@ impl Prepared<'_> {
         lay: Box::new(move |region| lay(&memory, size, region)),
     };
     let handover = Handover::stand(Path::new(MONITORS), boot, saved)?;
-    // If this is killed here, virtax starts the machine anew from its disk. It must not look as if it had come back.
-    told.splice(0..0, ["machine", "create", boot, "--json", &format!("--name={name}{UNFINISHED}")].map(str::to_owned));
-    let told: Vec<_> = told.iter().map(String::as_str).collect();
     let id = made.note("machine", &vx(&told)?)?;
     handover.wait(PATIENCE)?;
     let until = Instant::now() + PATIENCE;
@@ -476,16 +484,41 @@ impl Prepared<'_> {
     ensure!(!anew || or_fresh, "it started anew, without the memory it had. Restore it with --or-fresh if its disks are enough");
     took.push(("lay the memory and start", since.elapsed()));
 
-    let now = vx(&["machine", "get", &id, "--json"])?;
-    ensure!(likeness(&now, &machine) == likeness(&machine, &machine), "virtax made the machine otherwise than it was:\n{now}");
-    run("vx", &["machine", "update", &id, &format!("--name={name}")])?;
+    let addresses = finished(&id, &machine, &name)?;
     if machine["phase"] == "paused" {
         within(PATIENCE, &["machine", "pause", "--wait", &id])?;
     }
-    let devices = now["shape"]["devices"].as_array().into_iter().flatten();
-    let addresses = devices.filter_map(|device| device["address"].as_str().map(str::to_owned)).collect();
-    Ok((Restored { id, name, addresses, anew, because, took }, made))
+    Ok((Restored { id, name, addresses, anew, off: false, because, took }, made))
     }
+}
+
+/// Makes a machine that was switched off, and leaves it so. Virtax starts every machine it makes, so this one's request to
+/// start is kept from all monitors until it is stopped: nothing in it ever runs.
+fn leave_off(boot: &str, told: &[&str], made: &mut Made) -> Result<String> {
+    let never = Box::new(|_: &str| bail!("it was switched off, and stays so"));
+    let handover = Handover::stand(Path::new(MONITORS), boot, Saved { state: Vec::new(), or_fresh: false, assets: None, lay: never })?;
+    let id = made.note("machine", &vx(told)?)?;
+    let until = Instant::now() + PATIENCE;
+    let mut last = String::new();
+    while phase(&id)? != "stopped" {
+        crate::go_on()?;
+        ensure!(Instant::now() < until, "virtax does not leave the machine switched off. {last}");
+        if let Err(error) = within(Duration::from_secs(15), &["machine", "stop", "--force", "--wait", &id]) {
+            last = format!("{error:#}");
+            sleep(Duration::from_millis(200));
+        }
+    }
+    drop(handover);
+    Ok(id)
+}
+
+/// Gives a machine that is whole its own name, and answers its addresses.
+fn finished(id: &str, asked: &Value, name: &str) -> Result<Vec<String>> {
+    let now = vx(&["machine", "get", id, "--json"])?;
+    ensure!(likeness(&now, asked) == likeness(asked, asked), "virtax made the machine otherwise than it was:\n{now}");
+    run("vx", &["machine", "update", id, &format!("--name={name}")])?;
+    let devices = now["shape"]["devices"].as_array().into_iter().flatten();
+    Ok(devices.filter_map(|device| device["address"].as_str().map(str::to_owned)).collect())
 }
 
 /// Why virtax could not start a machine, out of what it says the machine waits for; none while it only takes its time.

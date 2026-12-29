@@ -41,6 +41,9 @@ pub struct Shown {
     pub machine: String,
     /// Whether its owner's own check was run in it.
     pub checked: bool,
+    /// Whether it was switched off: its copy was made with all its disks, and not started.
+    #[serde(default)]
+    pub off: bool,
     pub trouble: Option<String>,
 }
 
@@ -104,7 +107,9 @@ fn disguised(backup: &Backup) -> Backup {
     };
     plain(&mut described.machine);
     // Whoever paused the real one did not mean its copy, which is to show that it runs.
-    described.machine["phase"] = json!("running");
+    if described.machine["phase"] == "paused" {
+        described.machine["phase"] = json!("running");
+    }
     for device in described.machine["shape"]["devices"].as_array_mut().into_iter().flatten() {
         if device["kind"] == "net" {
             device["egress"] = json!(false);
@@ -160,7 +165,7 @@ pub fn prove(store: &Store, kind: Kind, of: &str, backups: &[Backup], work: &Pat
             Err(error) => Err(anyhow!("{error:#}")),
         };
         let trouble = seen.err().map(|error| format!("{error:#}"));
-        Shown { machine: backup.machine_name.clone(), checked: check.is_some() && copy.is_ok(), trouble }
+        Shown { machine: backup.machine_name.clone(), checked: check.is_some() && copy.is_ok() && !backup.off(), off: backup.off(), trouble }
     };
     let shown = side_by_side(backups.iter().zip(&running).collect(), look);
     drop(running);
@@ -171,6 +176,10 @@ pub fn prove(store: &Store, kind: Kind, of: &str, backups: &[Backup], work: &Pat
 }
 
 fn goes_on(copy: &Restored, check: Option<&str>) -> Result<()> {
+    if copy.off {
+        // Its disks were written and read back. Its owner switched it off, so nothing in it is run.
+        return Ok(());
+    }
     ensure!(!copy.anew, "it started anew, without the memory it had");
     let until = Instant::now() + PATIENCE;
     while let Some(check) = check {

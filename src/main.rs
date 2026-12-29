@@ -252,13 +252,18 @@ fn back_up_all(store: &Store, virtax: &Virtax, pool: &Path, keep: bool, key: &Pa
     let moment = virtax.capture_all(pool, last.is_some_and(|ago| ago < LATELY))?;
     let taken = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
     let (outside, others) = Outside::read()?;
-    let mut names = Vec::new();
+    let (mut names, mut off) = (Vec::new(), 0);
     for (point, wanted) in moment.machines {
         server::sound(&wanted.machine_name)?;
         names.push(put(store, &moment.pool, wanted, taken, key)?);
         if keep {
             eprintln!("kept the point {}", point.keep());
         }
+    }
+    for (_copies, wanted) in moment.off {
+        server::sound(&wanted.machine_name)?;
+        names.push(put(store, &moment.pool, wanted, taken, key)?);
+        off += 1;
     }
     let left_out = [moment.left_out, others].concat();
     let whole = Server::put(store, taken, &names, outside, left_out)?;
@@ -272,6 +277,9 @@ fn back_up_all(store: &Store, virtax: &Virtax, pool: &Path, keep: bool, key: &Pa
         whole.outside.hosts.len(),
         moment.held_still.as_secs_f64(),
     );
+    if off > 0 {
+        eprintln!("{off} of the machines {} switched off, and will come back so", if off == 1 { "is" } else { "are" });
+    }
     if moment.more < FEW {
         eprintln!("virtax's pool has room for about {} more such backups", moment.more);
     }
@@ -309,6 +317,7 @@ fn prove_now(at: &At, by: &By, asked: Option<&str>) -> Result<()> {
     for one in &proof.machines {
         match &one.trouble {
             Some(why) => println!("NOT GOOD  {}: {why}", one.machine),
+            None if one.off => println!("good  {}: it was switched off, and its disks came back whole", one.machine),
             None if one.checked => println!("good  {}: it went on, and its own check succeeded", one.machine),
             None => println!("good  {}: it went on", one.machine),
         }
@@ -384,7 +393,11 @@ fn keep_going(every: Duration, on_trouble: Option<&str>, mut round: impl FnMut()
 fn say(restored: &Restored) {
     let addresses: String = restored.addresses.iter().map(|address| format!(", at {address}")).collect();
     let steps = restored.took.iter().map(|(what, took)| format!("{what} {:.1} s", took.as_secs_f64()));
-    let fresh = if restored.anew { "  STARTED FRESH from its disks, without its memory" } else { "" };
+    let fresh = match (restored.anew, restored.off) {
+        (true, _) => "  STARTED FRESH from its disks, without its memory",
+        (_, true) => "  switched off, as it was",
+        _ => "",
+    };
     println!("{}  {}{addresses}{fresh}", restored.id, restored.name);
     if let Some(because) = &restored.because {
         eprintln!("    it could not go on: {because}");
@@ -508,9 +521,9 @@ fn main() -> Result<()> {
                     _ => format!("  {}", standing(&store, Kind::Backup, &name)),
                 };
                 println!(
-                    "{name}  {}  memory {}  disks {}{proved}  taken {}",
+                    "{name}  {}  {}  disks {}{proved}  taken {}",
                     backup.machine_name,
-                    megabytes(backup.memory.size),
+                    if backup.off() { "switched off".to_owned() } else { format!("memory {}", megabytes(backup.memory.size)) },
                     megabytes(disks),
                     when(backup.taken)
                 );
@@ -568,7 +581,11 @@ fn main() -> Result<()> {
             eprintln!(
                 "{} {} after {:.1} s, from the moment of {}",
                 restored.name,
-                if restored.anew { "started fresh from its disks" } else { "runs again" },
+                match (restored.anew, restored.off) {
+                    (true, _) => "started fresh from its disks",
+                    (_, true) => "is back, and switched off as it was",
+                    _ => "runs again",
+                },
                 since.elapsed().as_secs_f64(),
                 found.name
             );

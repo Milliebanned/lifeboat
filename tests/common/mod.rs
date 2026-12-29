@@ -242,7 +242,7 @@ impl Machine {
             machine_name: "shop".into(),
             point: serde_json::json!({"id": self.point}),
             described: lifeboat::backup::Described::default(),
-            point_id: self.point.clone(),
+            point_id: Some(self.point.clone()),
             memory: (MEMORY, self.memory_layers.clone()),
             disks: vec![("boot".into(), DISK, self.disk_layers.clone())],
         }
