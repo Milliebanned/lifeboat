@@ -17,9 +17,18 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
-      - run: cargo build --release --locked && cargo test --locked
+      - uses: actions/cache@v4
+        with: { path: "~/.cargo/registry\ntarget", key: "release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}" }
+      - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with: { name: lifeboat, path: target/release/lifeboat, retention-days: 7 }
+  tests:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with: { path: "~/.cargo/registry\ntarget", key: "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}" }
+      - run: cargo test --locked
   virtax:
     needs: build
     name: "virtax ${{ matrix.v || 'newest' }}"

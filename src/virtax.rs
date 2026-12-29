@@ -125,6 +125,11 @@ fn captured(before: &Chain, after: &Chain) -> Option<Vec<String>> {
     (*last == before.own && rest == before.under && after.size == before.size).then(|| after.under.clone())
 }
 
+/// Whether the memory was frozen since. A merge of layers under the live one is no freeze.
+fn is_cut(before: &Chain, now: &Chain) -> bool {
+    now.own != before.own
+}
+
 /// The pieces virtax hands out its pool in.
 const SEGMENT: u64 = 64 << 20;
 /// What is left alone over what virtax keeps for itself.
@@ -249,10 +254,14 @@ impl Virtax {
             let still = Still::begin(&running)?;
             let begun = together(&machines, |machine| self.begin(machine))?;
             for one in &begun {
-                one.wait(STILL)?;
+                self.cut(one, STILL)?;
             }
             still.end()?;
             let held_still = since.elapsed();
+            // Virtax stores the points while the machines run again.
+            for one in &begun {
+                one.wait(PATIENCE)?;
+            }
             let memories: Option<Vec<_>> = begun.iter().map(|one| self.taken(one)).collect::<Result<_>>()?;
             let Some(memories) = memories else { continue };
             let pool = Pool::open(pool)?;
@@ -291,6 +300,20 @@ impl Virtax {
         let name_now = format!("{PASSING}{}", std::process::id());
         let point = Point(text(&vx(&["machine", "capture", &id, "--name", &name_now, "--json"])?, "id")?);
         Ok(Begun { id, name, before, point })
+    }
+
+    /// Waits until the moment of a paused machine's point is fixed: virtax has saved its state and frozen its memory, which
+    /// is when its record names a new layer for what the machine writes from then on. Its disks cannot change before it goes
+    /// on, and virtax lets it do so only once they are frozen as well.
+    fn cut(&self, begun: &Begun, most: Duration) -> Result<()> {
+        let until = Instant::now() + most;
+        // The record may be missing or unsure for a moment while virtax writes it.
+        while !self.chain(&begun.id).is_ok_and(|now| is_cut(&begun.before, &now)) {
+            crate::go_on()?;
+            ensure!(Instant::now() < until, "virtax did not capture {} within {} s", begun.name, most.as_secs());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
     }
 
     /// The layers of the machine's memory at the capture; none when somebody else captured it meanwhile.
@@ -494,6 +517,15 @@ mod tests {
         assert!(captured(&before, &before).is_none(), "nothing was captured");
         assert!(captured(&before, &of(&["a", "b", "c", "d"], "e")).is_none(), "somebody else captured it too");
         assert!(captured(&before, &of(&["ab", "c"], "d")).is_none(), "layers were merged meanwhile");
+    }
+
+    #[test]
+    fn machines_go_on_only_after_a_freeze() {
+        let of = |under: &[&str], own: &str| chain(&held(under, own), "m").unwrap();
+        let before = of(&["a", "b"], "c");
+        assert!(!is_cut(&before, &before));
+        assert!(!is_cut(&before, &of(&["ab"], "c")), "layers were merged, and nothing is frozen");
+        assert!(is_cut(&before, &of(&["a", "b", "c"], "d")));
     }
 
     #[test]
