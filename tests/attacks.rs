@@ -27,6 +27,28 @@ fn a_machine_comes_back_to_the_byte() {
 }
 
 #[test]
+fn a_machine_that_was_switched_off_has_its_disks_and_no_other_may_lack_its_memory() {
+    let (place, machine) = (Place::new(), Machine::new(4));
+    let off = |phase: &str, memory: bool| {
+        let mut wanted = machine.wanted();
+        wanted.described.machine = serde_json::json!({"phase": phase});
+        wanted.point_id = None;
+        if !memory {
+            wanted.memory = (0, Vec::new());
+        }
+        lifeboat::backup::take(&place.store(), &place.pool(&machine), wanted, 1)
+    };
+    let (backup, _) = off("stopped", false).unwrap();
+    assert!(backup.off());
+    let folder = place.restored(&backup.name).unwrap();
+    assert!(fs::read(folder.join("disk-boot")).unwrap() == machine.disk);
+    assert!(!folder.join("memory").exists() && !folder.join("state").exists());
+    check(&place.store(), &[backup.name]).unwrap();
+    assert!(off("running", false).is_err(), "it ran, and its memory is missing");
+    assert!(off("stopped", true).is_err(), "half of what a running machine has");
+}
+
+#[test]
 fn a_later_backup_sends_only_what_is_new_and_both_come_back() {
     let (place, mut machine) = (Place::new(), Machine::new(1));
     let (first, sent) = place.back_up(&machine, 1).unwrap();
@@ -355,7 +377,7 @@ fn a_proof_is_only_believed_of_the_backup_it_was_made_of() {
     let place = Place::new();
     let servers = two_servers(&place);
     let shown = |trouble: Option<&str>| {
-        vec![Shown { machine: "db".into(), checked: true, trouble: trouble.map(str::to_owned) }]
+        vec![Shown { machine: "db".into(), checked: true, off: false, trouble: trouble.map(str::to_owned) }]
     };
     let store = place.store();
     let put = |server: &Server, trouble| {

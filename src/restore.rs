@@ -499,17 +499,22 @@ fn leave_off(boot: &str, told: &[&str], made: &mut Made) -> Result<String> {
     let handover = Handover::stand(Path::new(MONITORS), boot, Saved { state: Vec::new(), or_fresh: false, assets: None, lay: never })?;
     let id = made.note("machine", &vx(told)?)?;
     let until = Instant::now() + PATIENCE;
-    let mut last = String::new();
-    while phase(&id)? != "stopped" {
+    loop {
         crate::go_on()?;
-        ensure!(Instant::now() < until, "virtax does not leave the machine switched off. {last}");
-        if let Err(error) = within(Duration::from_secs(15), &["machine", "stop", "--force", "--wait", &id]) {
-            last = format!("{error:#}");
-            sleep(Duration::from_millis(200));
+        let told = within(Duration::from_secs(15), &["machine", "stop", "--force", "--wait", &id]);
+        // A new machine is called stopped until it starts, so what virtax wants it to be counts as well.
+        if is_off(&vx(&["machine", "get", &id, "--json"])?) {
+            break;
         }
+        ensure!(Instant::now() < until, "virtax does not leave the machine switched off: {told:?}");
+        sleep(Duration::from_millis(100));
     }
     drop(handover);
     Ok(id)
+}
+
+fn is_off(machine: &Value) -> bool {
+    machine["phase"] == "stopped" && machine["wanted"] == "stopped"
 }
 
 /// Gives a machine that is whole its own name, and answers its addresses.
@@ -884,6 +889,13 @@ mod tests {
         file.write_all_at(&vec![1; (40 * MIB) as usize], 100 * MIB).unwrap();
         file.write_all_at(&vec![0; MIB as usize], 60 * MIB).unwrap();
         assert_eq!(stretches(&file).unwrap(), [(3, 2), (50, 1), (100, 32), (132, 8)]);
+    }
+
+    #[test]
+    fn a_new_machine_that_has_not_started_yet_is_not_switched_off() {
+        assert!(!is_off(&json!({"phase": "stopped", "wanted": "running"})));
+        assert!(!is_off(&json!({"phase": "running", "wanted": "stopped"})));
+        assert!(is_off(&json!({"phase": "stopped", "wanted": "stopped"})));
     }
 
     #[test]

@@ -473,8 +473,14 @@ fn main() -> Result<()> {
             stored(&store, &at.key)?;
             let virtax = Virtax { held: from.held, control: from.control };
             virtax.clear()?;
+            let taken = || Ok::<_, anyhow::Error>(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs());
+            if let Some((_copies, wanted, pool)) = virtax.off(&machine, &from.pool)? {
+                println!("{}", put(&store, &pool, wanted, taken()?, &at.key)?);
+                eprintln!("{machine} is switched off, and will come back so");
+                return Ok(());
+            }
             let (point, wanted, pool) = virtax.capture(&machine, &from.pool)?;
-            let taken = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
+            let taken = taken()?;
             println!("{}", put(&store, &pool, wanted, taken, &at.key)?);
             if keep_point {
                 eprintln!("kept the point {}", point.keep());

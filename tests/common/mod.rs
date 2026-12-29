@@ -279,10 +279,13 @@ impl Place {
     pub fn store(&self) -> Store {
         Store::open(&self.folder(), &self.key()).unwrap()
     }
-    pub fn back_up(&self, machine: &Machine, when: u64) -> anyhow::Result<(Backup, Sent)> {
+    pub fn pool(&self, machine: &Machine) -> Pool {
         let path = self.dir.path().join("pool");
         fs::write(&path, &machine.pool.0).unwrap();
-        take(&self.store(), &Pool::with_segments(&path, SEGMENT)?, machine.wanted(), when)
+        Pool::with_segments(&path, SEGMENT).unwrap()
+    }
+    pub fn back_up(&self, machine: &Machine, when: u64) -> anyhow::Result<(Backup, Sent)> {
+        take(&self.store(), &self.pool(machine), machine.wanted(), when)
     }
     /// Lays a backup out in a new folder.
     pub fn restored(&self, backup: &str) -> anyhow::Result<PathBuf> {

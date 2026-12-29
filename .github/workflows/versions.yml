@@ -50,6 +50,12 @@ jobs:
           jq -e '.purchase_open_since_before_round_1_finished and .switched_off_machine == {started_in_all:2, files_are_the_same:true}' /tmp/out/end-1.json
           . proof/rounds/common.sh; vx machine stop --force --wait "$(id archive)" >/dev/null; L backup; L prove | tee proved; L verify
           grep -q 'good  archive: it was switched off' proved
+      - name: One machine that is switched off comes back by itself
+        run: |
+          . proof/rounds/common.sh; one=$(L backup archive | tail -1); a=$(id archive)
+          disks=$(vx machine get $a --json | jq -r '.shape.devices[]|select(.kind=="block").disk'); gone $a; for d in $disks; do vx disk remove $d; done
+          L restore $one; [ "$(vx machine get "$(id archive)" --json | jq -r '.phase+.wanted')" = stoppedstopped ]
+          vx disk list --json | jq -e '[.disks[]|select(.name|startswith("lifeboat-passing"))]|length == 0'
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "virtax-${{ matrix.v || 'newest' }}", path: /tmp/out, retention-days: 30, if-no-files-found: ignore }

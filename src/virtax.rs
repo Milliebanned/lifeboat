@@ -252,6 +252,24 @@ impl Virtax {
         bail!("somebody else kept capturing the machine at the same time; try again")
     }
 
+    /// What a machine that is switched off is made of, with the copies its disks are read from; none when it is not.
+    ///
+    /// # Errors
+    ///
+    /// When its disks cannot be copied, or virtax does not say what belongs to them.
+    pub fn off(&self, asked: &str, pool: &Path) -> Result<Option<(Vec<Copied>, Wanted, Pool)>> {
+        let all = vx(&["machine", "list", "--json"])?;
+        let found: Vec<_> = listed(&all).into_iter().filter(|it| it["id"] == asked || it["name"] == asked).collect();
+        let [machine] = found[..] else { return Ok(None) };
+        if machine["phase"] != "stopped" {
+            return Ok(None);
+        }
+        let copies = copy(machine)?;
+        let pool = Pool::open(pool)?;
+        let wanted = self.wanted_off(&text(machine, "name").unwrap_or_default(), machine, &copies, &pool)?;
+        Ok(Some((copies.into_iter().map(|(_, copy)| copy).collect(), wanted, pool)))
+    }
+
     /// Captures all machines of this server at one moment: they are paused together, captured, and go on together. So
     /// what one machine has sent to another is in the memory of both, and their connections are whole.
     ///
