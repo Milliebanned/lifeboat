@@ -10,7 +10,7 @@ Pages: [What Lifeboat is](https://lifeboat.milliebanned.xyz/docs/index.html), [I
 
 It keeps a copy of a whole virtax server somewhere else. When the server dies, your AI agent or you bring it back on a new one, still running.
 
-virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat takes every running machine off the server, encrypted, to a folder or an S3 bucket of yours.
+virtax can copy a machine in a moment, but the copy stays on the same server. Lose the server and the copy is gone too. Lifeboat takes every machine off the server, encrypted, to a folder or an S3 bucket of yours.
 
 When you bring them back, they do not start from zero. Each machine gets its memory, disks and processor state, so its programs go on where they were, and connections between the machines are still open.
 
@@ -22,7 +22,7 @@ When you bring them back, they do not start from zero. Each machine gets its mem
 
 ### What you need
 
-- A virtax 0.1.23 server on x86-64 Linux, with `vx` set up, and root
+- A server with virtax 0.1.23 or newer on x86-64 Linux, with `vx` set up, and root
 - A place for the backups: an S3 bucket, or a folder that is not on this server
 - A safe place for one key file. Without the key, nobody can read the backups, you included
 
@@ -90,7 +90,7 @@ Copy the key off this server now. If the server is lost and the key was only the
 lifeboat backup
 ```
 
-This copies every running machine, its public ports and its host names. The machines stand still together for about a quarter of a second. Add a name to back up only one machine: `lifeboat backup shop`.
+This copies every machine, its public ports and its host names. Machines that run stand still together for about a quarter of a second. Those that are switched off stay off, and come back switched off. Add a name to back up only one machine: `lifeboat backup shop`.
 
 ### Prove it
 
@@ -160,7 +160,7 @@ vx machine update db --label "lifeboat.check=pg_isready -U postgres"
 Your server is gone. This is what you do.
 
 ### Before you start
-- A new server with virtax 0.1.23, and `vx` set up. Take the same model of processor if you can
+- A new server with virtax 0.1.23 or newer, and `vx` set up. Take the same model of processor if you can
 - Lifeboat on it: the same install line
 - Your key file, and `/etc/lifeboat.env` with the same store
 
@@ -288,7 +288,7 @@ Every command and setting. lifeboat help COMMAND says the same on your server.
 | Command | What it does |
 |---|---|
 | `lifeboat init` | Makes the store, and a key if there is none |
-| `lifeboat backup [MACHINE]` | Backs up all running machines at one moment, or one. `--keep-point` keeps the points in virtax too |
+| `lifeboat backup [MACHINE]` | Backs up all machines, those that run at one moment, or one. `--keep-point` keeps the points in virtax too |
 | `lifeboat run --every 15m` | Backs up and proves, again and again. `--prove-every 1h`, `--no-proof`, `--on-trouble COMMAND` |
 | `lifeboat prove [BACKUP]` | Starts a backup, cut off, looks, and removes it |
 | `lifeboat list` | All backups, and which were proved |
@@ -328,7 +328,7 @@ What Lifeboat does not do, and what it protects you from.
 - Connections from outside, such as a visitor’s. Those between the machines stay open.
 
 ### What is not backed up
-- Stopped machines, and disks that no machine has
+- Hibernated machines, and disks that no machine has
 - SSH gateways, DNS zones, stores of secrets, registry credentials, and certificates you brought yourself
 
 A backup lists what it leaves out.
@@ -337,10 +337,9 @@ A backup lists what it leaves out.
 
 Machines with secrets from virtax’s stores, guest services or an EVPN network. A backup warns you of it.
 
-### What is not tested
-- Other virtax versions than 0.1.23, and clusters of several servers
-- Machines with more than 10 GB of memory
-- Machines not started from container images
+### What it is made for
+- virtax 0.1.23 and newer, on one server. The tests run on each release, and twice a day on the newest one
+- x86-64 machines started from container images. The largest in the tests had 10 GB of memory
 
 ### Room
 

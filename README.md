@@ -4,7 +4,7 @@
 
 You tell your agent: *"My server died. Bring everything back."* About a minute later every machine runs again on a new server, in the middle of what it was doing: same memory, same programs, same addresses, and the connections between the machines still open.
 
-Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for people who host machines on a virtax server and for the AI agents that look after it. It copies every running machine at the same moment, memory and disks and processor state, encrypted before they leave the server. It starts copies of its backups, cut off from everything, to prove that they come back. And it brings a lost server back, for an agent over [MCP](https://modelcontextprotocol.io) or for a person with one command, `lifeboat restore`. It refuses anything that is missing or was changed, and says so.
+Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for people who host machines on a virtax server and for the AI agents that look after it. It copies every running machine at the same moment, memory and disks and processor state, and the disks of every machine that is switched off, encrypted before they leave the server. It starts copies of its backups, cut off from everything, to prove that they come back. And it brings a lost server back, for an agent over [MCP](https://modelcontextprotocol.io) or for a person with one command, `lifeboat restore`. It refuses anything that is missing or was changed, and says so.
 
 **Watch it run:** [video, 2 min 37 s](https://youtu.be/2VHLXTDKm1Q) · **Website:** [lifeboat.milliebanned.xyz](https://lifeboat.milliebanned.xyz/) · **For agents:** [llms.txt](site/llms.txt) · **Logs of every test:** [proof/](proof) · [Install it](#how-to-run-it) · [Try it in two minutes](#try-it-in-two-minutes)
 
@@ -12,7 +12,7 @@ Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for p
 
 *A real run on 29 December 2026: the agent was told that the server died, and 65 seconds later the whole server ran on a new one. The old server was left running, out of the agent's reach, so that the two could be compared ([log](proof/agent-restores-2026-12-29.log)). This run is not counted in the numbers below.*
 
-**On this page:** [The problem](#the-problem-and-who-asked-for-it) · [What it does with virtax](#what-it-does-with-virtax-how-hard-that-is-how-it-is-built) · [Who it is for](#who-it-is-for) · [Why use it](#why-use-it) · [How it works](#how-it-works) · [An agent does it](#an-agent-brings-a-server-back) · [Run it with an AI agent](#run-it-with-an-ai-agent) · [Run it by hand](#run-it-by-hand) · [Evidence](#the-evidence-in-short) · [Every test](#proof-that-it-works) · [How it uses virtax](#how-it-uses-virtax) · [Safety](#how-it-is-kept-safe) · [What is new](#what-is-new) · [Tests and code](#tests-and-code) · [Limits](#what-is-not-finished)
+**On this page:** [The problem](#the-problem-and-who-asked-for-it) · [What it does with virtax](#what-it-does-with-virtax-how-hard-that-is-how-it-is-built) · [Who it is for](#who-it-is-for) · [Why use it](#why-use-it) · [How it works](#how-it-works) · [An agent does it](#an-agent-brings-a-server-back) · [Run it with an AI agent](#run-it-with-an-ai-agent) · [Run it by hand](#run-it-by-hand) · [Evidence](#the-evidence-in-short) · [Every test](#proof-that-it-works) · [How it uses virtax](#how-it-uses-virtax) · [Safety](#how-it-is-kept-safe) · [What is new](#what-is-new) · [Tests and code](#tests-and-code) · [Limits](#what-a-backup-covers)
 
 ## In numbers
 
@@ -72,7 +72,7 @@ Lifeboat is free and open source. There is no account and no service of ours in 
 
 ## How it works
 
-1. **Capture.** Lifeboat pauses all machines together for about a quarter of a second, asks virtax for a point of each, and lets them go on. So the copy is of one moment: what one machine has sent, the other has received. (One machine alone is not even paused by Lifeboat.)
+1. **Capture.** Lifeboat pauses all machines together for about a quarter of a second, asks virtax for a point of each, and lets them go on as soon as the moment is fixed; virtax stores it while they run. So the copy is of one moment: what one machine has sent, the other has received. (One machine alone is not even paused by Lifeboat. One that is switched off stays off: virtax makes a copy of its disks, in about a hundredth of a second, and that is read.)
 2. **Read.** It reads the point's frozen layers straight from virtax's storage pool, checking virtax's own checksums on all the data it takes.
 3. **Seal.** Data is cut into pieces of up to 1 MiB, compressed, encrypted and stored. Layers and pieces the store already has are not sent again.
 4. **Let go.** The points are removed from virtax. One record says which backups belong together, and which public ports and host names led to them.
@@ -126,7 +126,7 @@ There are three ways. The commands below were run on a real server on 29 Decembe
 
 **What you need**
 
-- A server with **virtax 0.1.23**, on **x86-64 Linux**, with `vx` set up. No server yet? [virtax's guide](https://docs.virtax.dev) sets one up
+- A server with **virtax 0.1.23 or newer**, on **x86-64 Linux**, with `vx` set up. No server yet? [virtax's guide](https://docs.virtax.dev) sets one up
 - **root** on it: only root can read virtax's storage pool
 - For real backups, **a place that is not this server**: an S3 bucket, or a folder on another machine's disk
 
@@ -297,7 +297,7 @@ Do the settings above first. On the server, as root:
 **1. Make a backup, and prove it:**
 
 ```bash
-lifeboat backup       # every running machine, public ports and host names
+lifeboat backup       # every machine, public ports and host names
 lifeboat prove        # start a cut-off copy of it, look at it, remove it
 lifeboat list         # every backup, its age, and whether it was proved
 ```
@@ -351,7 +351,7 @@ lifeboat restore --or-fresh
 | Command | What it does |
 |---|---|
 | `lifeboat init` | Makes the store, and a key if there is none |
-| `lifeboat backup [MACHINE]` | Backs up all running machines at one moment, or one. `--keep-point` keeps the points in virtax too |
+| `lifeboat backup [MACHINE]` | Backs up all machines, those that run at one moment, or one. `--keep-point` keeps the points in virtax too |
 | `lifeboat run --every 15m` | Backs up and proves, again and again. `--prove-every 1h`, `--no-proof`, `--on-trouble COMMAND` |
 | `lifeboat prove [BACKUP]` | Starts a backup, cut off, looks, and removes it |
 | `lifeboat list` | All backups, and which were proved |
@@ -536,15 +536,18 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 | On another processor virtax started machines anew, without their memory, and `restore` called that a success | Refused, unless you ask for it with `--or-fresh`, and then marked `STARTED FRESH` |
 | One restore took 36 minutes, waiting for a registry | Limits on every wait, and three registries |
 | After 23 proofs in one process virtax no longer reached two machines | Lifeboat never stands between virtax and a machine that runs |
+| On virtax 0.1.26 the machines stood still for over 2 seconds in some backups: Lifeboat waited until virtax had stored the points | They go on once their moment is fixed, on every version |
+| A machine that had been switched off came back running: virtax calls a new machine stopped for an instant before it starts it | It is kept from starting until virtax itself wants it stopped. Each test round looks |
 | Killed at the wrong moment, a machine stayed paused | It goes on by itself, or at the next backup |
 
 ## How it uses virtax
 
 - **Points** give memory, disks and processor state of one moment, while the machine runs on.
-- **Points of paused machines.** virtax can capture a machine that is paused, so all of them can be captured in one state. Lifeboat captures them once while they still run, which stores most of what they wrote, and then again while they are paused, when little is left to do. Another small process lets the machines go on. It does so too when Lifeboat is killed.
+- **Points of paused machines.** virtax can capture a machine that is paused, so all of them can be captured in one state. Lifeboat captures them once while they still run, which stores most of what they wrote, and then again while they are paused. It lets them go on when virtax has saved their state and frozen their memory, and virtax stores the points after that. Another small process lets the machines go on. It does so too when Lifeboat is killed.
 - **Frozen layers** never change, so a layer that was stored once is never read again. That is what makes later backups small.
 - **The order of layers comes from virtax, never from their names.** virtax merges old memory layers and gives the result a newer name, so sorting by name would bring back old memory. All three backups checked above had layers whose names were out of order. If virtax's record does not show exactly our own capture, Lifeboat tries again, and then refuses.
 - **The hand-over.** virtax keeps spare monitors ready and hands each new machine to one of them. For the seconds of a restore, Lifeboat stands between the two and passes everything on untouched, except for the one machine it waits for: it writes that machine's memory through virtax's host module and adds the saved state to the request. If that fails, the request never goes on, so a machine is not started anew by mistake. It only stands at monitors that have no machine yet, so whatever becomes of Lifeboat, virtax still reaches the machines that run.
+- **Machines that are switched off.** virtax starts every machine it makes. For one that was off, Lifeboat keeps that start from ever reaching a monitor, and stops the machine: nothing in it runs until you start it.
 - A backup only reads virtax's pool. A restore writes disks through virtax itself, from a helper machine.
 
 ## How it is kept safe
@@ -560,7 +563,7 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 
 | | Database backup, such as [Akuda](https://github.com/linoxbt/Akuda) | virtax's points | **Lifeboat** |
 |---|---|---|---|
-| What is saved | One Postgres database | A machine | **Every running machine of the server, at one moment** |
+| What is saved | One Postgres database | A machine | **Every machine of the server, those that run at one moment** |
 | Which programs | Postgres | Any | **Any, unchanged** |
 | What was in memory, open connections between machines | No | Memory, in the same pool | **Both** |
 | Tools for an AI agent | None of its own (28 December 2026) | | **Yes, with tools that delete nothing** |
@@ -605,20 +608,20 @@ cargo test --release -- --ignored   # exchanges every object for every other one
 | `src/virtax.rs` | What virtax says belongs to a machine, and in which order |
 | `tests/attacks.rs` | Damage, loss, exchange and wrong order |
 
-## What is not finished
+## What a backup covers
 
-- A machine goes on only on a processor with all the features it was shown (see [How to run it](#how-to-run-it)); elsewhere it can only start fresh from its disks. Lifeboat finds this out while restoring, not before. Other virtax versions are not tested.
+- A machine goes on only on a processor with all the features it was shown (see [How to run it](#how-to-run-it)); elsewhere it can only start fresh from its disks. Lifeboat says so while restoring.
 - Machines with secrets from virtax's stores, guest services or an EVPN network are not restored, with the reason. A backup warns of it.
-- Stopped machines are not backed up, only running and paused ones. Neither are disks no machine has, SSH gateways, DNS zones, stores of secrets and registry credentials. A backup lists what it leaves out. A certificate you brought yourself has to be brought again.
+- Machines that run, are paused or are switched off are backed up. Hibernated ones are not, nor are disks no machine has, SSH gateways, DNS zones, stores of secrets and registry credentials. A backup lists what it leaves out. A certificate you brought yourself has to be brought again.
 - Connections between the machines stay open. Those from outside, for example a visitor's, are not carried over.
-- One server with all of virtax on it. A cluster of several servers is not tested.
+- It is made for one server with all of virtax on it.
 - A proof runs on the same server, so it needs room there for a copy of every machine. Copies have other addresses than the real machines: connections between them are not kept as in a restore, and a program that knows another machine only by its address does not find it.
 - A proof without a check of yours says that the machine went on, and not that its programs are well.
-- The largest machine tested had 10 GB of memory.
+- The largest machine in the tests had 10 GB of memory.
 - A bucket has no lock: two servers must not write to one folder of it.
 - Removing old backups: with a schedule, the store grows until you make room. In the 20 minutes above it grew by 338 MB.
 - Room in virtax's pool is not given back while a machine runs (see [What it costs](#what-it-costs)).
-- Only x86-64 machines started from container images have been tested.
+- It is for x86-64 machines started from container images.
 
 ## Licence
 
