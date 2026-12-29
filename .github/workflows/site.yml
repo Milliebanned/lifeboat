@@ -1,4 +1,4 @@
-# Puts the folder site/ at https://milliebanned.github.io/lifeboat/
+# Puts the folder site/ at https://lifeboat.milliebanned.xyz/
 name: site
 on:
   workflow_dispatch:

@@ -225,7 +225,7 @@ def main():
     for name, file, title, lead in LOGS:
         (HERE / "proof" / f"{name}.html").write_text(log(file, title, lead))
     (HERE / "proof" / "rounds.html").write_text(all_rounds())
-    whole = ["# Lifeboat", "> Your server died. Your AI agent brought it back. Off-site backup and recovery for virtax: every machine comes back on a new server, still running. For AI agents that look after servers, and for the people who own them.", f"Source: {REPO}", "Pages: " + ", ".join(f"[{t}](https://milliebanned.github.io/lifeboat/docs/{n}.html)" for n, t, _, _ in PAGES)]
+    whole = ["# Lifeboat", "> Your server died. Your AI agent brought it back. Off-site backup and recovery for virtax: every machine comes back on a new server, still running. For AI agents that look after servers, and for the people who own them.", f"Source: {REPO}", "Pages: " + ", ".join(f"[{t}](https://lifeboat.milliebanned.xyz/docs/{n}.html)" for n, t, _, _ in PAGES)]
     whole += [f"## {title}\n\n{plain(lead)}\n\n{text(body)}" for _, title, lead, body in PAGES]
     (HERE / "llms.txt").write_text("\n\n".join(whole) + "\n")
 

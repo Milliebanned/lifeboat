@@ -4,7 +4,7 @@
 
 Source: https://github.com/Milliebanned/lifeboat
 
-Pages: [What Lifeboat is](https://milliebanned.github.io/lifeboat/docs/index.html), [Install and first backup](https://milliebanned.github.io/lifeboat/docs/install.html), [Back up on a schedule](https://milliebanned.github.io/lifeboat/docs/schedule.html), [Restore a server](https://milliebanned.github.io/lifeboat/docs/restore.html), [For AI agents](https://milliebanned.github.io/lifeboat/docs/agents.html), [All commands](https://milliebanned.github.io/lifeboat/docs/commands.html), [Limits and safety](https://milliebanned.github.io/lifeboat/docs/limits.html)
+Pages: [What Lifeboat is](https://lifeboat.milliebanned.xyz/docs/index.html), [Install and first backup](https://lifeboat.milliebanned.xyz/docs/install.html), [Back up on a schedule](https://lifeboat.milliebanned.xyz/docs/schedule.html), [Restore a server](https://lifeboat.milliebanned.xyz/docs/restore.html), [For AI agents](https://lifeboat.milliebanned.xyz/docs/agents.html), [All commands](https://lifeboat.milliebanned.xyz/docs/commands.html), [Limits and safety](https://lifeboat.milliebanned.xyz/docs/limits.html)
 
 ## What Lifeboat is
 

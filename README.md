@@ -6,7 +6,7 @@ You tell your agent: *"My server died. Bring everything back."* About a minute l
 
 Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for people who host machines on a virtax server and for the AI agents that look after it. It copies every running machine at the same moment, memory and disks and processor state, encrypted before they leave the server. It starts copies of its backups, cut off from everything, to prove that they come back. And it brings a lost server back, for an agent over [MCP](https://modelcontextprotocol.io) or for a person with one command, `lifeboat restore`. It refuses anything that is missing or was changed, and says so.
 
-**Website:** [milliebanned.github.io/lifeboat](https://milliebanned.github.io/lifeboat/) · **For agents:** [llms.txt](site/llms.txt) · **Logs of every test:** [proof/](proof) · [Install it](#how-to-run-it)
+**Website:** [lifeboat.milliebanned.xyz](https://lifeboat.milliebanned.xyz/) · **For agents:** [llms.txt](site/llms.txt) · **Logs of every test:** [proof/](proof) · [Install it](#how-to-run-it)
 
 ## In numbers
 
