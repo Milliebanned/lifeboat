@@ -19,6 +19,13 @@ const PATIENCE: Duration = Duration::from_secs(300);
 const FINISHES: Duration = Duration::from_secs(10);
 /// The same while the machines are paused for it: rather no backup than a server that stands still.
 const STILL: Duration = Duration::from_secs(20);
+/// How long machines are kept paused when virtax is busy with something else, before they go on and it is tried anew.
+const SHORT: Duration = Duration::from_secs(1);
+/// Virtax merges the layers of a machine's memory once there are this many. That writes all of it again, and a capture
+/// asked for meanwhile waits for it.
+const MERGES: usize = 8;
+/// How long virtax may take to begin that.
+const BEGINS: Duration = Duration::from_secs(5);
 
 pub struct Virtax {
     /// The worker's record of the machines it runs and the layers under their memory.
@@ -345,27 +352,34 @@ impl Virtax {
         let before = if machines.iter().all(known) { 0 } else { 2 };
         let disks = machines.iter().flat_map(|machine| machine["shape"]["devices"].as_array().into_iter().flatten());
         let disks = disks.filter(|device| device["disk"].is_string()).count();
-        let more = room(&vx(&["cluster", "pool", "--json"])?, disks, u64::try_from(before)? + 1)?;
+        let more = room(&vx(&["cluster", "pool", "--json"])?, disks, u64::try_from(before)? + 2)?;
         ensure!(
             more > 0,
             "virtax's pool is nearly full, so nothing was paused and nothing is backed up: each backup keeps at least \
             64 MiB of it for every disk that was written to. Free some of it (README, \"What it costs\")"
         );
-        for _ in 0..before {
-            for begun in together(&machines, |machine| self.begin(machine))? {
-                begun.wait(PATIENCE)?;
-            }
-        }
+        self.settle(&machines, before)?;
         let running: Vec<_> = machines.iter().filter(|machine| machine["phase"] == "running").copied().collect();
-        for _ in 0..TRIES {
+        let mut held_still = Duration::ZERO;
+        for tried in 1..=TRIES {
             let since = Instant::now();
             let still = Still::begin(&running)?;
             let begun = together(&machines, |machine| self.begin(machine))?;
-            for one in &begun {
-                self.cut(one, STILL)?;
-            }
+            let until = since + if tried < TRIES { SHORT } else { STILL };
+            let cut = begun.iter().try_for_each(|one| self.cut(one, until));
             still.end()?;
-            let held_still = since.elapsed();
+            held_still += since.elapsed();
+            if let Err(error) = cut {
+                crate::go_on()?;
+                if tried == TRIES {
+                    return Err(error);
+                }
+                // Virtax was busy. What it was asked for is done while the machines run, and then there is less to do.
+                for one in &begun {
+                    one.wait(PATIENCE)?;
+                }
+                continue;
+            }
             // Virtax stores the points while the machines run again.
             for one in &begun {
                 one.wait(PATIENCE)?;
@@ -416,15 +430,39 @@ impl Virtax {
         Ok(Begun { id, name, before, point })
     }
 
+    /// Has virtax store what the machines have written, while they run: with that many captures, and with more when it
+    /// merges the layers of a machine's memory. A point is only ready once the merged layer is stored too.
+    fn settle(&self, machines: &[&Value], captures: usize) -> Result<()> {
+        let ids = machines.iter().map(|machine| text(machine, "id")).collect::<Result<Vec<_>>>()?;
+        let full = || ids.iter().any(|id| self.chain(id).is_ok_and(|chain| chain.under.len() >= MERGES));
+        let mut merged = false;
+        for done in 0..captures + TRIES {
+            let merges = full();
+            let until = Instant::now() + BEGINS;
+            while full() && Instant::now() < until {
+                crate::go_on()?;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if done >= captures && !merges && !merged {
+                break;
+            }
+            merged = false;
+            for begun in together(machines, |machine| self.begin(machine))? {
+                begun.wait(PATIENCE)?;
+                merged |= self.taken(&begun)?.is_none();
+            }
+        }
+        Ok(())
+    }
+
     /// Waits until the moment of a paused machine's point is fixed: virtax has saved its state and frozen its memory, which
     /// is when its record names a new layer for what the machine writes from then on. Its disks cannot change before it goes
     /// on, and virtax lets it do so only once they are frozen as well.
-    fn cut(&self, begun: &Begun, most: Duration) -> Result<()> {
-        let until = Instant::now() + most;
+    fn cut(&self, begun: &Begun, until: Instant) -> Result<()> {
         // The record may be missing or unsure for a moment while virtax writes it.
         while !self.chain(&begun.id).is_ok_and(|now| is_cut(&begun.before, &now)) {
             crate::go_on()?;
-            ensure!(Instant::now() < until, "virtax did not capture {} within {} s", begun.name, most.as_secs());
+            ensure!(Instant::now() < until, "virtax did not capture {} in time", begun.name);
             std::thread::sleep(Duration::from_millis(5));
         }
         Ok(())
