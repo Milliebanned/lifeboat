@@ -6,7 +6,13 @@ You tell your agent: *"My server died. Bring everything back."* About a minute l
 
 Lifeboat is off-site backup and recovery for [virtax](https://virtax.dev), for people who host machines on a virtax server and for the AI agents that look after it. It copies every running machine at the same moment, memory and disks and processor state, encrypted before they leave the server. It starts copies of its backups, cut off from everything, to prove that they come back. And it brings a lost server back, for an agent over [MCP](https://modelcontextprotocol.io) or for a person with one command, `lifeboat restore`. It refuses anything that is missing or was changed, and says so.
 
-**Website:** [lifeboat.milliebanned.xyz](https://lifeboat.milliebanned.xyz/) · **For agents:** [llms.txt](site/llms.txt) · **Logs of every test:** [proof/](proof) · [Install it](#how-to-run-it)
+**Website:** [lifeboat.milliebanned.xyz](https://lifeboat.milliebanned.xyz/) · **For agents:** [llms.txt](site/llms.txt) · **Logs of every test:** [proof/](proof) · [Install it](#how-to-run-it) · [Try it in two minutes](#try-it-in-two-minutes)
+
+![Terminal recording. The agent says it will restore the newest whole-server backup, calls Lifeboat's restore tool, and Lifeboat answers that the machines db, app and web are back and that the whole server runs again after 42.3 seconds. A clock shows 65 seconds since the agent was told.](docs/agent-restores.png)
+
+*A real run on 29 December 2026: the agent was told that the server died, and 65 seconds later the whole server ran on a new one. The old server was left running, out of the agent's reach, so that the two could be compared ([log](proof/agent-restores-2026-12-29.log)). This run is not counted in the numbers below.*
+
+**On this page:** [The problem](#the-problem-and-who-asked-for-it) · [What it does with virtax](#what-it-does-with-virtax-how-hard-that-is-how-it-is-built) · [Who it is for](#who-it-is-for) · [Why use it](#why-use-it) · [How it works](#how-it-works) · [An agent does it](#an-agent-brings-a-server-back) · [Run it with an AI agent](#run-it-with-an-ai-agent) · [Run it by hand](#run-it-by-hand) · [Evidence](#the-evidence-in-short) · [Every test](#proof-that-it-works) · [How it uses virtax](#how-it-uses-virtax) · [Safety](#how-it-is-kept-safe) · [What is new](#what-is-new) · [Tests and code](#tests-and-code) · [Limits](#what-is-not-finished)
 
 ## In numbers
 
@@ -37,13 +43,44 @@ Lifeboat works beside the cluster, today, without a change to virtax. It carries
 - virtax's own guide says to copy its state and its pool at the same quiet moment, ["with every machine stopped or hibernated"](https://docs.virtax.dev/setup/backups.md). Lifeboat does it while they run.
 - **AI agents now break servers too.** In April 2026 a coding agent deleted the production database of PocketOS, and in the same call all its backups, because they were kept on the same volume. It took 9 seconds. The newest copy left was three months old, until the provider recovered the data two days later ([Computing](https://www.computing.co.uk/news/2026/ai/ai-coding-agent-goes-rogue)). So a backup has to be somewhere else, and an agent's tools should not be able to delete it. Lifeboat's cannot.
 - Backups are a target. Of organisations hit by ransomware, 94% said the attackers went for their backups too, and 57% of those attempts worked ([Sophos](https://www.sophos.com/en-us/blog/the-impact-of-compromised-backups-on-ransomware-outcomes), survey of 2,974 people, early 2024).
-- Nearly one in four organisations have never tested a full recovery ([Arcserve](https://www.arcserve.com/blog/7-data-resilience-statistics-for-2027-it-planning)).
 
 ## What it does with virtax, how hard that is, how it is built
 
 - **What it does with virtax.** It captures every machine of a server at one moment with virtax's points, reads the frozen layers from virtax's storage pool, and later gives a new virtax machine the memory, disks and processor state of the old one, through virtax's own monitor and host module. virtax itself is not changed. [More](#how-it-uses-virtax)
 - **What is hard.** One moment for all machines, so that open connections between them survive. The right order of layers, which their names do not tell. Handing memory to a machine in the instant virtax starts it, without ever standing in the way of machines that run. And leaving nothing half-done when it is killed at any point.
 - **How it is built.** One Rust program. 56 tests and one longer one, which together change a stored backup in 2,736 ways. Every fault that our tests found is [written down](#what-went-wrong-and-what-was-done), with what was done. [Files](#tests-and-code)
+
+## Who it is for
+
+| Who | What they do with it |
+|---|---|
+| **An AI agent that looks after a virtax server**, and whoever it does that for | Backs up before it changes something, proves the backup, and brings the server back when it is lost |
+| **Someone hosting machines for customers on one virtax cluster** (the main user) | Keeps an encrypted copy of the whole server somewhere else, and brings every machine back on a new one |
+| A team running its own services on virtax | Keeps a history of a machine, and reads its disk or memory at an earlier moment |
+
+**Who it is not for.** If one Postgres database is all you have, a tool that sends its log is the better choice ([why](#what-is-new)). If you do not run virtax, Lifeboat cannot help you.
+
+## Why use it
+
+| | What you gain | What it costs you | Why not what you already have |
+|---|---|---|---|
+| **You host machines for customers** | When a server dies, your customers' machines come back on another one, as they were at the last backup | Storage, one key to keep safe, and 0.25 s of pause for each backup | virtax's points and copies stay on the same server. A backup program inside each machine copies files, not running programs, and has to be set up in every one of them |
+| **Your team runs its own services** | Every machine as it was at an earlier moment, together with the ones it talks to | The same | A database's own backup saves that database, not the rest of the server |
+| **An AI agent looks after your server** | It can back up before a risky change, prove the backup, and bring the server back | One command to connect it | A shell gives an agent the power to delete the backups too. Lifeboat's tools cannot |
+
+Lifeboat is free and open source. There is no account and no service of ours in between.
+
+## How it works
+
+1. **Capture.** Lifeboat pauses all machines together for about a quarter of a second, asks virtax for a point of each, and lets them go on. So the copy is of one moment: what one machine has sent, the other has received. (One machine alone is not even paused by Lifeboat.)
+2. **Read.** It reads the point's frozen layers straight from virtax's storage pool, checking virtax's own checksums on all the data it takes.
+3. **Seal.** Data is cut into pieces of up to 1 MiB, compressed, encrypted and stored. Layers and pieces the store already has are not sent again.
+4. **Let go.** The points are removed from virtax. One record says which backups belong together, and which public ports and host names led to them.
+5. **Bring back.** `restore` checks the whole backup first. Then virtax itself makes the networks, the disks and the machine, and Lifeboat gives that machine its memory and processor state in the moment virtax starts it. From then on it is an ordinary virtax machine. The public ports and host names are made again and lead to the new machines.
+
+6. **Prove.** `prove` does the same beside the real machines, with copies: in networks of their own, at other addresses, with nothing allowed out and no public port. It looks whether each copy went on, in place of starting anew, and runs the check its owner gave it. Then it removes the copies and keeps the result with the backup.
+
+If a machine cannot come back, what was made of it is removed again, the others still come back, and Lifeboat says what is missing and why. Run it again and it brings only what is not there yet. `verify` reads every byte of the backups back at any time.
 
 ## An agent brings a server back
 
@@ -75,21 +112,288 @@ What this does not show: the new server stood ready, with virtax, Lifeboat, the 
 
 The agent chooses what to do and explains it. The hard part is in Lifeboat, so a small model is enough.
 
-**Connect your agent.** With Lifeboat's settings in `/etc/lifeboat.env` on the server, this connects Claude Code to it, over your own SSH connection:
+To set this up yourself, see [Run it with an AI agent](#run-it-with-an-ai-agent).
+
+## How to run it
+
+There are three ways. The commands below were run on a real server on 29 December 2026, except the setup of a bucket and of the service, which were tested on 27 and 28 December.
+
+| You want to | Go to | Takes |
+|---|---|---|
+| See it work, on a throwaway machine | [Try it](#try-it-in-two-minutes) | About 2 minutes |
+| Let your AI agent do it | [Run it with an AI agent](#run-it-with-an-ai-agent) | Set up once, then ask |
+| Do it yourself | [Run it by hand](#run-it-by-hand) | Set up once, then it runs by itself |
+
+**What you need**
+
+- A server with **virtax 0.1.23**, on **x86-64 Linux**, with `vx` set up. No server yet? [virtax's guide](https://docs.virtax.dev) sets one up
+- **root** on it: only root can read virtax's storage pool
+- For real backups, **a place that is not this server**: an S3 bucket, or a folder on another machine's disk
+
+**Install it.** This downloads the newest release, checks its SHA-256, and puts one program, `lifeboat`, in `/usr/local/bin`:
+
+```bash
+curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh
+```
+
+<details><summary>Or build it yourself, with a C compiler and Rust 1.86 or later</summary>
+
+```bash
+git clone https://github.com/Milliebanned/lifeboat
+cd lifeboat
+cargo build --release
+sudo install target/release/lifeboat /usr/local/bin/
+```
+
+</details>
+
+### Try it in two minutes
+
+This makes a small machine that counts up once a second, backs it up, **deletes it**, and brings it back. The count goes on from where it was, so you can see that the memory came back too. It touches no other machine. Run it as root on the server; it needs `jq`.
+
+```bash
+export LIFEBOAT_STORE=/root/try/backups LIFEBOAT_KEY=/root/try/lifeboat.key
+mkdir -p /root/try && lifeboat init
+
+# a machine that counts
+DISK=$(vx disk from-image docker.io/library/busybox:1.37 --name counter-disk --json | jq -r .id)
+vx disk wait $DISK
+vx machine create $DISK --name counter --memory 128M --command sh -- -c 'n=0; while :; do n=$((n+1)); echo $n > /count; sleep 1; done'
+sleep 8
+ID=$(vx machine list --json | jq -r '.machines[]|select(.name=="counter").id')
+vx machine exec $ID -- cat /count
+
+# back it up, and test the backup
+lifeboat backup counter
+lifeboat prove counter
+
+# lose it
+vx machine stop --force $ID; sleep 1; vx machine remove $ID
+
+# bring it back, and look at the count again
+lifeboat restore counter
+ID=$(vx machine list --json | jq -r '.machines[]|select(.name=="counter").id')
+vx machine exec $ID -- cat /count
+```
+
+What it printed on our server on 29 December 2026, shortened:
+
+```text
+6
+counter is stored in 1.2 s: 127.9 MB read, 60.7 MB stored in 145 new pieces; 0 of 3 layers were there already
+good  counter: it went on
+001798550672-000-0b0ff01c is proved: a copy of it ran, and is removed again, in 6.4 s
+Removed the machine mch_a4a2b76aa005e9ce025b.
+counter runs again after 5.9 s, from the moment of 001798550672-000-0b0ff01c
+7
+```
+
+**6 before, 7 after.** A machine that had started again would have counted from 1. For this try the backups are on the same server; real ones belong somewhere else. This removes everything the try made:
+
+```bash
+vx machine stop --force $ID; sleep 1; vx machine remove $ID
+for D in $(vx disk list --json | jq -r '.disks[]|select(.name=="counter-disk").id'); do vx disk remove $D; done
+rm -r /root/try
+```
+
+### Settings, once for both ways
+
+Lifeboat, its schedule and your agent all read one file, `/etc/lifeboat.env`. For a bucket:
+
+```bash
+LIFEBOAT_STORE=s3://my-backups/server-1
+LIFEBOAT_KEY=/root/lifeboat.key
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=auto
+AWS_ENDPOINT_URL=https://storage.example.com
+VIRTAX_API=...
+VIRTAX_API_KEY=...
+```
+
+For a folder, set `LIFEBOAT_STORE=/mnt/elsewhere/backups` and leave out the four `AWS_` lines.
+
+| Variable | What it is |
+|---|---|
+| `LIFEBOAT_STORE` | Where backups go: a folder, for example a mounted disk from another server, or `s3://bucket/folder` (or `--store`) |
+| `LIFEBOAT_KEY` | The key file (or `--key`). `lifeboat init` makes it |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Only for a bucket. Any storage that speaks S3 will do |
+| `AWS_ENDPOINT_URL` | Only when the storage is not Amazon's |
+| `VIRTAX_API`, `VIRTAX_API_KEY` | What `vx` uses to reach your cluster |
+
+Then let only root read it, load it, and make the store and the key:
+
+```bash
+chmod 600 /etc/lifeboat.env
+set -a; . /etc/lifeboat.env; set +a
+lifeboat init
+```
+
+**Copy the key file off this server now.** Without it nobody can read the backups, you included. Give each server a folder of its own in the bucket. Tested with Cloudflare R2 and with the [Versity S3 Gateway](https://github.com/versity/versitygw).
+
+### Run it with an AI agent
+
+Lifeboat has an [MCP](https://modelcontextprotocol.io) server built in, so any agent that speaks MCP can use it. The agent reaches it over your own SSH connection: nothing new listens on your server. Do the settings above first.
+
+**1. Connect it**, on your own computer. For Claude Code:
 
 ```bash
 claude mcp add lifeboat -- ssh root@your-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp'
 ```
 
-| Tool | What the agent can do with it |
-|---|---|
-| `list` | See every backup, how old it is, and whether it was proved |
-| `backup` | Copy the whole server, for example before a risky upgrade |
-| `prove` | Start a cut-off copy of a backup to see that it works |
-| `verify` | Find what is missing or was changed |
-| `restore` | Bring a server or a machine back. Only there when started with `--allow-restore` |
+For other agents, the same as a configuration file:
 
-No tool deletes a backup or a machine, shows the key, or runs a command of the agent's choice. This limits the tools, not the SSH login: give the agent a key of its own that can start nothing else, as [the manual](site/llms.txt) shows.
+```json
+{
+  "mcpServers": {
+    "lifeboat": {
+      "command": "ssh",
+      "args": ["root@your-server", "set -a; . /etc/lifeboat.env; exec lifeboat mcp"]
+    }
+  }
+}
+```
+
+**2. Ask it, in your own words:**
+
+- "Is my server safely backed up right now?"
+- "Back it up before I upgrade the database, and prove the backup."
+- "Check that nothing in last night's backup was changed."
+
+**3. When the server is lost,** get a new one with virtax. Install Lifeboat on it, and put your key file and the same `/etc/lifeboat.env` there, with the new server's own `VIRTAX_API` and `VIRTAX_API_KEY`. Connect your agent, and this time allow it to restore:
+
+```bash
+claude mcp add lifeboat-new -- ssh root@new-server 'set -a; . /etc/lifeboat.env; exec lifeboat mcp --allow-restore'
+```
+
+Then tell it:
+
+> My server died. You are connected to a new, empty one. Bring everything back, then tell me what came back and what I lost.
+
+What it should do: list the backups, take the newest, restore it, and tell you what came back, from which moment, and which DNS records to change. In our tests that took [52 to 62 s](#an-agent-brings-a-server-back).
+
+**What the agent can do**
+
+| Tool | What it does | Changes anything? |
+|---|---|---|
+| `list` | Shows every backup, how old it is, and whether it was proved | No |
+| `backup` | Backs up the whole server, or one `machine` | Adds a backup. Machines pause for a fraction of a second |
+| `prove` | Starts a cut-off copy of a `backup` to see that it works, and removes it | Only the copies |
+| `verify` | Finds what is missing or was changed | No |
+| `restore` | Brings a server or a machine back | Makes machines. **Off** unless started with `--allow-restore` |
+
+**What it cannot do.** No tool deletes a backup or a machine, shows the key, or runs a command of the agent's choice. This limits the tools, not the SSH login: an agent that can use your SSH key in other ways can do whatever that key can. To hold it to Lifeboat, give it a key of its own, and start that key's line in `authorized_keys` with:
+
+```text
+restrict,command="set -a; . /etc/lifeboat.env; exec lifeboat mcp" ssh-ed25519 AAAA...
+```
+
+What the tools answer (names of machines and backups, sizes, times) goes to whoever runs your agent's model, like anything else you show it. The manual for agents, as plain text: [llms.txt](site/llms.txt).
+
+### Run it by hand
+
+Do the settings above first. On the server, as root:
+
+**1. Make a backup, and prove it:**
+
+```bash
+lifeboat backup       # every running machine, public ports and host names
+lifeboat prove        # start a cut-off copy of it, look at it, remove it
+lifeboat list         # every backup, its age, and whether it was proved
+```
+
+`good` for every machine means that you have a backup that starts.
+
+**2. Let it run by itself.** This installs a systemd service that backs up and proves every 15 minutes, also after a reboot:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Milliebanned/lifeboat/main/examples/lifeboat.service -o /etc/systemd/system/lifeboat.service
+systemctl enable --now lifeboat
+journalctl -u lifeboat -f
+```
+
+**15 minutes is only an example.** Change it in the file's `ExecStart` line. These all work:
+
+```bash
+lifeboat run --every 6h
+lifeboat run --every 15m --on-trouble 'echo "$LIFEBOAT_TROUBLE" | mail -s "backup trouble" you@example.com'
+lifeboat run --every 1m --prove-every 1h
+```
+
+The second tells you when a backup fails or does not prove good. The third backs up more often than a proof takes. [What it costs](#what-it-costs) says how often is sensible.
+
+**3. When the server is lost,** get a new one with virtax. Install Lifeboat on it, and put your key file and the same `/etc/lifeboat.env` there, with the new server's own `VIRTAX_API` and `VIRTAX_API_KEY`. Then:
+
+```bash
+set -a; . /etc/lifeboat.env; set +a
+lifeboat list
+lifeboat restore      # the whole server, from its newest backup
+```
+
+| It says | It means |
+|---|---|
+| `the whole server runs again` | Everything is back, with its memory |
+| `NOT RESTORED` | This machine did not come back, and here is why. The others did. Mend the cause and run it again: it brings only what is missing |
+| `STARTED FRESH` | Started from its disks, without its memory, because you allowed it |
+
+**4. Afterwards,** point your DNS records to the new server (Lifeboat prints which), and make a new backup. A machine has the address, disks, networks and settings it had. Public ports keep their numbers, on the new server's own address. Certificates for host names are issued anew.
+
+**If the new server has a different processor,** your data still comes back, but the machines may have to restart, as after a reboot. A machine's memory can only go on where the processor has every feature the machine was shown. The same model is the safe choice; another make, or an older model, is usually refused. Lifeboat then says which features are missing. This starts those machines from their disks: what was written to disk is there, what was only in memory is not.
+
+```bash
+lifeboat restore --or-fresh
+```
+
+### All commands
+
+`BACKUP` is a name from `lifeboat list`, or a machine's name for its newest one. `lifeboat help COMMAND` says more.
+
+| Command | What it does |
+|---|---|
+| `lifeboat init` | Makes the store, and a key if there is none |
+| `lifeboat backup [MACHINE]` | Backs up all running machines at one moment, or one. `--keep-point` keeps the points in virtax too |
+| `lifeboat run --every 15m` | Backs up and proves, again and again. `--prove-every 1h`, `--no-proof`, `--on-trouble COMMAND` |
+| `lifeboat prove [BACKUP]` | Starts a backup, cut off, looks, and removes it |
+| `lifeboat list` | All backups, and which were proved |
+| `lifeboat verify [BACKUP]` | Reads one backup, or all, and finds what is missing or changed |
+| `lifeboat restore [BACKUP]` | Brings a server or a machine back. `--name NEW`, `--or-fresh` |
+| `lifeboat extract BACKUP --to FOLDER` | Writes memory, disks and state as files, on any Linux machine with the key |
+| `lifeboat mcp` | Lets an AI agent list, back up, prove and verify. `--allow-restore` |
+
+**Your own check.** Whether a program came back well, only its owner can say. Give a machine a label with a command for its shell. `prove` runs it in the copy, never in the real machine, and gives it 30 seconds to succeed:
+
+```bash
+vx machine update db --label "lifeboat.check=pg_isready -U postgres"
+```
+
+**Restoring without the internet.** Restoring needs a small helper machine that writes the disks. Its image is downloaded once for each restore, from the first of three registries that gives it (`--helper` names others). Make its disk beforehand and nothing is downloaded:
+
+```bash
+vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper
+```
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `lifeboat` cannot reach virtax | Check that `vx machine list` works in the same shell, as root. If not, load `/etc/lifeboat.env` again |
+| The storage refuses | Lifeboat prints the storage's own words. Check the bucket's name, the endpoint and the keys |
+| `NOT GOOD` from `prove` | The reason follows it. `restore` warns too, and names the newest backup that did prove good |
+| Few backups fit in the pool | See [What it costs](#what-it-costs). Back up less often |
+| A machine called `NAME-unfinished` | A restore was killed half-way. Lifeboat says how to remove it; then run `restore` again |
+| Anything else | [Open an issue](https://github.com/Milliebanned/lifeboat/issues) |
+
+### What it costs
+
+Storage for the backups, and room in virtax's own pool. Every backup leaves each disk that was written to with one more frozen layer of at least 64 MiB, and virtax merges such layers of memory but not of disks. So room in the pool, not Lifeboat's speed, decides how often you can back up:
+
+| A busy disk, backed up every | Takes from virtax's pool |
+|---|---|
+| 5 s | 45 GiB an hour |
+| 1 min | 3.8 GiB an hour |
+| 15 min | 6 GiB a day (up to 12, as machines are then captured twice) |
+
+Lifeboat looks before each backup. When fewer than 500 more fit it says how many, and when none fits it refuses **before it pauses anything**, and the machines run on. To get the room back, let the server come back from its backup once: removing the test shop and restoring it took the pool from 46.5 GB to 3.4 GB in use.
 
 ## The evidence, in short
 
@@ -109,124 +413,6 @@ Every number links to the raw results, and the tests can be run again by anyone 
 | **A backup is known to work before it is needed** | Lifeboat starts a cut-off copy of it and looks. 42 of 42 proved good in 20 minutes on a schedule ([log](proof/schedule-2026-12-27.log)) |
 | **A damaged or changed backup is refused** | 2,736 changes to a store: every one that touched something a backup needs was refused ([test](tests/attacks.rs)) |
 | **It runs without an account of ours, or any service** | One program, open source, your own storage: a folder or an S3 bucket |
-
-## Who it is for
-
-| Who | What they do with it |
-|---|---|
-| **An AI agent that looks after a virtax server**, and whoever it does that for | Backs up before it changes something, proves the backup, and brings the server back when it is lost |
-| **Someone hosting machines for customers on one virtax cluster** (the main user) | Keeps an encrypted copy of the whole server somewhere else, and brings every machine back on a new one |
-| A team running its own services on virtax | Keeps a history of a machine, and reads its disk or memory at an earlier moment |
-
-## Why use it
-
-virtax's points and disk copies are fast, but they stay in the same pool: lose the pool and they are gone. A backup program inside each machine copies files, not running programs, and has to be set up in every machine. A database's own backup saves that database, not the rest of the server. Lifeboat works from outside, needs nothing in the machine, treats every program alike, and keeps what the programs had in memory. It is free. It costs you storage for the backups, and a key you must keep safe.
-
-## How it works
-
-1. **Capture.** Lifeboat pauses all machines together for about a quarter of a second, asks virtax for a point of each, and lets them go on. So the copy is of one moment: what one machine has sent, the other has received. (One machine alone is not even paused by Lifeboat.)
-2. **Read.** It reads the point's frozen layers straight from virtax's storage pool, checking virtax's own checksums on all the data it takes.
-3. **Seal.** Data is cut into pieces of up to 1 MiB, compressed, encrypted and stored. Layers and pieces the store already has are not sent again.
-4. **Let go.** The points are removed from virtax. One record says which backups belong together, and which public ports and host names led to them.
-5. **Bring back.** `restore` checks the whole backup first. Then virtax itself makes the networks, the disks and the machine, and Lifeboat gives that machine its memory and processor state in the moment virtax starts it. From then on it is an ordinary virtax machine. The public ports and host names are made again and lead to the new machines.
-
-6. **Prove.** `prove` does the same beside the real machines, with copies: in networks of their own, at other addresses, with nothing allowed out and no public port. It looks whether each copy went on, in place of starting anew, and runs the check its owner gave it. Then it removes the copies and keeps the result with the backup.
-
-If a machine cannot come back, what was made of it is removed again, the others still come back, and Lifeboat says what is missing and why. Run it again and it brings only what is not there yet. `verify` reads every byte of the backups back at any time.
-
-## How to run it
-
-You need a virtax 0.1.23 server on x86-64 Linux with `vx` set up, and root (the pool is only readable by root). This downloads the newest release, checks its SHA-256 and puts one program, `lifeboat`, in `/usr/local/bin`:
-
-```bash
-curl -fsSL https://github.com/Milliebanned/lifeboat/releases/latest/download/install.sh | sh
-```
-
-Or build it yourself, with a C compiler and Rust 1.86 or later:
-
-```bash
-git clone https://github.com/Milliebanned/lifeboat
-cd lifeboat
-cargo build --release
-sudo install target/release/lifeboat /usr/local/bin/
-```
-
-Run it on the server, as root, with `vx` able to reach your cluster:
-
-```bash
-export LIFEBOAT_STORE=/mnt/elsewhere/backups   # or s3://bucket/folder, see below
-export LIFEBOAT_KEY=/root/lifeboat.key
-lifeboat init                      # makes the store, and a key if there is none
-lifeboat backup                    # every running machine, public ports and host names
-lifeboat backup shop               # or one machine, by name or id
-lifeboat prove                     # start a copy of the newest backup, look at it, remove it
-lifeboat list                      # says of each whole backup whether it was proved
-lifeboat verify                    # every backup, or name one
-lifeboat extract shop --to ./shop  # its newest backup, as files
-```
-
-**In a bucket.** Any storage that speaks S3 will do. Give it the variables other tools use as well; the endpoint is only needed when the storage is not Amazon's:
-
-```bash
-export LIFEBOAT_STORE=s3://my-backups/server-1
-export AWS_ENDPOINT_URL=https://storage.example.com AWS_REGION=auto
-export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
-```
-
-Everything is encrypted before it is sent. 32 pieces travel at once, and a backup is only entered in the store when all its pieces have arrived. Give each server a folder of its own. Tested with Cloudflare R2, and with the [Versity S3 Gateway](https://github.com/versity/versitygw).
-
-**On a schedule.** This backs up and proves every 15 minutes, until it is ended. `--on-trouble` runs a command when a backup fails or does not prove good, with the reason in `LIFEBOAT_TROUBLE`:
-
-```bash
-lifeboat run --every 15m --on-trouble 'echo "$LIFEBOAT_TROUBLE" | mail -s "backup trouble" you@example.com'
-```
-
-To back up more often than a proof takes, let the proofs go beside the backups: `lifeboat run --every 1m --prove-every 1h`.
-
-[examples/lifeboat.service](examples/lifeboat.service) runs it as a systemd service.
-
-**Your own check.** Whether a program came back well, only its owner can say. Give a machine a label with a command for its shell. It is run in the copy, never in the real machine, and has 30 seconds to succeed:
-
-```bash
-vx machine update db --label "lifeboat.check=pg_isready -U postgres"
-```
-
-On a new server with virtax and `vx` set up, with the backups and the key at hand:
-
-```bash
-lifeboat restore                   # the whole server, from its newest backup
-lifeboat restore shop              # or one machine
-lifeboat restore --or-fresh        # machines that cannot go on here start from their disks
-```
-
-**The new server's processor matters.** A machine's memory can only go on where the processor has every feature the machine was shown. The same model is the safe choice; another make, or an older model, is usually refused. Lifeboat then says which features are missing, removes what it made of that machine, and does not pretend. With `--or-fresh` such a machine starts from its disks instead, as after a power cut: what was written to disk is there, what was only in memory is not, and Lifeboat marks it `STARTED FRESH`.
-
-It prints each new machine's id. A machine has the address, disks, networks and settings it had. Public ports keep their numbers, on the new server's own address. For host names it prints where to point the DNS record; their certificates are issued anew. Restoring needs a small helper machine that writes the disks. Its image is downloaded once for each restore, from the first of three registries that gives it (`--helper` names others). To restore without the internet, make its disk beforehand:
-
-```bash
-vx disk from-image docker.io/library/busybox:1.37 --name lifeboat-helper
-```
-
-| Variable | What it is |
-|---|---|
-| `LIFEBOAT_STORE` | Where backups go: a folder, for example a mounted disk from another server, or `s3://bucket/folder` (or `--store`) |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ENDPOINT_URL` | Only for a bucket |
-| `LIFEBOAT_KEY` | The key file (or `--key`) |
-| `VIRTAX_API`, `VIRTAX_API_KEY` | Used by `vx` to reach your cluster |
-
-### What it costs
-
-Storage for the backups, and room in virtax's own pool. Every backup leaves each disk that was written to with one more frozen layer of at least 64 MiB, and virtax merges such layers of memory but not of disks. So room in the pool, not Lifeboat's speed, decides how often you can back up:
-
-| A busy disk, backed up every | Takes from virtax's pool |
-|---|---|
-| 5 s | 45 GiB an hour |
-| 1 min | 3.8 GiB an hour |
-| 15 min | 6 GiB a day (up to 12, as machines are then captured twice) |
-
-Lifeboat looks before each backup. When fewer than 500 more fit it says how many, and when none fits it refuses **before it pauses anything**, and the machines run on. To get the room back, let the server come back from its backup once: removing the test shop and restoring it took the pool from 46.5 GB to 3.4 GB in use.
-
-**Keep a copy of the key away from the server.** Without it nobody can read the backups, you included.
 
 ## Proof that it works
 
@@ -381,7 +567,8 @@ A test that finds nothing has not looked. These are the faults our own tests fou
 | When the server is gone | The database is restored | Gone too | **All machines go on elsewhere** |
 | At most lost | Seconds: it sends the database's log all the time. **Better than Lifeboat here** | | The time between two backups |
 
-If a Postgres database is all you have, a tool that sends its log is the better choice. Lifeboat is for everything else on the server as well. 
+If a Postgres database is all you have, a tool that sends its log is the better choice. Lifeboat is for everything else on the server as well.
+
 **Other backup tools for AI agents exist, for other platforms.** Google Cloud's Backup and DR [lets an agent restore](https://docs.cloud.google.com/backup-disaster-recovery/docs/integrations/remote-mcp) a VM or a disk, and [its tools can delete backups too](https://docs.cloud.google.com/backup-disaster-recovery/docs/reference/mcp). Veeam's [announcement](https://www.veeam.com/blog/veeam-intelligence-mcp-server.html) calls its server read-only for now. Among about 120 public virtax hackathon projects whose READMEs we searched on 28 December, three others name MCP, and none of them for backup. So an agent that restores is not new in itself. New here is what comes back: the whole virtax server, still running.
 
 The closest projects:

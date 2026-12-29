@@ -1,0 +1,53 @@
+One run of proof/agent-restores.sh on 29 December 2026, UTC, as the terminal showed it. It is the run in the picture in the README and in the video.
+
+$ proof/agent-restores.sh lifeboat-fra-b lifeboat-fra-c
+13:04:59 the new server
+No machines.
+in the app's memory on the old server: secret=035e54b25a8167fe43ba6e57 boot=b4b1bf6f-bd83-451a-a9e5-810ae156c3fc
+13:05:02 newest order before the last backup: 1443309
+13:05:02 the last backup of the old server
+001798549505-000-b3e70c73
+the server is backed up in 8.0 s: 3 machines, 1 public ports, 1 host names; the machines were paused for 0.12 s
+virtax's pool has room for about 67 more such backups
+13:05:12 the agent is told: My server died. Bring everything back.
+13:05:14 model: claude-haiku-5-5; tools: mcp__lifeboat__backup, mcp__lifeboat__list, mcp__lifeboat__prove, mcp__lifeboat__restore, mcp__lifeboat__verify
+13:05:15 AGENT USES mcp__lifeboat__list {}
+13:05:32 LIFEBOAT 001798482151-000-3a70eb93  the whole server: db, app, web  never started  taken 2026-12-28 18:22:31 UTC, 18 h ago
+    001798482173-000-8f37d074  the whole server: db, app, web  never started  taken 2026-12-28 18:22:53 UTC, 18 h ago
+    (54 more lines)
+    001798548004-002-94282026  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-29 12:40:04 UTC, 25 min ago
+    001798549505-000-58f48134  db  memory 536.9 MB  disks 12884.9 MB  taken 2026-12-29 13:05:05 UTC, 27 s ago
+    001798549505-001-09a196e2  app  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-29 13:05:05 UTC, 27 s ago
+    001798549505-002-ecafcb83  web  memory 268.4 MB  disks 10737.4 MB  taken 2026-12-29 13:05:05 UTC, 27 s ago
+13:05:34 AGENT SAYS The newest whole-server backup was taken 27 seconds ago and has not been proved yet. The lifeboat guidance says to restore the newest backup even if it was never proved, since `restore` checks it before changing anything. I'll restore that one without the fresh-start option, since that would lose what was only in memory.
+13:05:34 AGENT USES mcp__lifeboat__restore {}
+13:06:17 LIFEBOAT mch_a26cc3342af93ba0a1ae  db, at 10.150.9.10
+    mch_e9c523cd6b5c4997c839  app, at 10.150.9.11
+    mch_d756b167c6e0675627b1  web, at 10.150.9.12
+    tcp port 30080 to web:80: 10.41.39.196:30080
+    shop.example.com to web:80: point its DNS record to 10.41.39.196
+        read and check the backup 25.4 s, write the disks 11.3 s, lay the memory and start 0.8 s
+        read and check the backup 7.8 s, write the disks 6.6 s, lay the memory and start 0.5 s
+        read and check the backup 3.3 s, write the disks 5.7 s, lay the memory and start 0.5 s
+    the whole server runs again after 42.3 s, from the moment of 001798549505-000-b3e70c73
+13:06:21 AGENT SAYS The whole server is running again. I restored the newest backup, `001798549505-000-b3e70c73`, taken 2026-12-29 13:05:05 UTC. Anything that happened after that moment is lost, which is about 27 seconds of activity.
+
+**Machines:**
+- **db** is running at 10.150.9.10 (`mch_a26cc3342af93ba0a1ae`)
+- **app** is running at 10.150.9.11 (`mch_e9c523cd6b5c4997c839`)
+- **web** is running at 10.150.9.12 (`mch_d756b167c6e0675627b1`)
+
+The whole server came back after 42.3 seconds.
+
+**Still needs your action:**
+- **Public access:** `shop.example.com` has to point to the new address, 10.41.39.196. Until its DNS record is changed, the site is not reachable through the domain. I haven't changed DNS because that is outward-facing. Tell me if you want me to do it, or change the record yourself.
+- **Web port:** the web machine is also reachable directly at 10.41.39.196:30080, which maps to its port 80.
+
+**Not yet verified:** this backup has not been proved. The app is not checked to work from it, and the data is not checked either. I can run `prove` on it now (about 15 seconds, and it leaves the live machines alone), or `verify` to check that nothing is missing or changed. Should I do either?
+13:06:21 what runs on the new server
+ID                        NAME  KIND  PHASE    CPUS  MEMORY   WORKER
+mch_a26cc3342af93ba0a1ae  db    oci   running  1     512 MiB  worker-0
+mch_e9c523cd6b5c4997c839  app   oci   running  1     256 MiB  worker-0
+mch_d756b167c6e0675627b1  web   oci   running  1     256 MiB  worker-0
+same memory: true; orders: 1443501, newest 1443501, from before the backup still there: true, new ones coming: true; gaps: 0; connection errors: 0; website answers: true
+$
