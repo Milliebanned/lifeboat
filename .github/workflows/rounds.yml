@@ -9,7 +9,10 @@ on:
       big: { description: "Large machines, as JSON: GiB of memory, and GiB of random bytes in memory and on disk", default: "[[4,2]]" }
       shops: { description: "How many servers have their shop leave them", default: "2" }
       arrivals: { description: "How many new servers bring back each of those shops", default: "2" }
+      virtax: { description: "virtax release; empty is the newest", default: "" }
+      from: { description: "virtax release of the servers the shops leave", default: "" }
 permissions: { contents: read }
+env: { VIRTAX: "${{ inputs.virtax }}", GH_TOKEN: "${{ github.token }}" }
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -36,8 +39,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: lifeboat, path: /tmp/lifeboat }
       - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
-      - run: curl -fsSL https://github.com/Milliebanned/lifeboat/releases/download/v0.3.0/install.sh | sudo LIFEBOAT_VERSION=v0.3.0 sh
-        if: matrix.n == 1
       - run: proof/rounds/rounds.sh "$ROUNDS" ${{ matrix.n }} /tmp/out
         env: { ROUNDS: "${{ inputs.rounds }}" }
       - run: proof/rounds/times.sh /tmp/out
@@ -56,6 +57,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: lifeboat, path: /tmp/lifeboat }
       - run: sudo install /tmp/lifeboat/lifeboat /usr/local/bin/ && proof/rounds/cluster.sh
+        env: { VIRTAX: "${{ inputs.from || inputs.virtax }}" }
       - run: proof/rounds/leave.sh /tmp/out
       - uses: actions/upload-artifact@v4
         with: { name: "shop-${{ matrix.s }}", path: /tmp/out, retention-days: 3 }
