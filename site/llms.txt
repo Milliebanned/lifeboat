@@ -14,6 +14,18 @@ virtax can copy a machine in a moment, but the copy stays on the same server. Lo
 
 When you bring them back, they do not start from zero. Each machine gets its memory, disks and processor state, so its programs go on where they were, and connections between the machines are still open.
 
+### More than a copy of the disks
+
+|  | With a copy of the disks | With Lifeboat |
+|---|---|---|
+| After a restore | Machines boot again. What was only in memory is gone | Programs go on in the middle of their work |
+| Connections between machines | Cut | Still open |
+| The whole server | Machines copied one after another, of different moments | All running machines at one moment |
+| Bringing it back | Machine by machine, then networks and ports by hand | One command: machines, networks, addresses, public ports and host names |
+| Your AI agent | Often works through a shell, which can also delete the backups | Has tools of its own, which delete nothing |
+| Knowing that it works | Checksums of the bytes | A cut-off copy is started and looked at |
+| Every day | A schedule and an alarm to build yourself | Both are built in |
+
 ### Who it is for
 
 - You host machines for customers on a virtax server. This is who it was made for.

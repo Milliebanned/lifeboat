@@ -19,7 +19,7 @@ It is for people who host machines on a virtax server, and for the AI agents tha
 
 *A real run on 29 December 2026: the agent was told that the server died, and 65 seconds later the whole server ran on a new one. The old server was left running, out of the agent's reach, so that the two could be compared ([log](proof/agent-restores-2026-12-29.log)). This run is not counted in the numbers below.*
 
-**On this page:** [The problem](#the-problem-and-who-asked-for-it) · [What it does with virtax](#what-it-does-with-virtax-how-hard-that-is-how-it-is-built) · [Who it is for](#who-it-is-for) · [Why use it](#why-use-it) · [How it works](#how-it-works) · [An agent does it](#an-agent-brings-a-server-back) · [Run it with an AI agent](#run-it-with-an-ai-agent) · [Run it by hand](#run-it-by-hand) · [Evidence](#the-evidence-in-short) · [Every test](#proof-that-it-works) · [How it uses virtax](#how-it-uses-virtax) · [Safety](#how-it-is-kept-safe) · [What is new](#what-is-new) · [Tests and code](#tests-and-code) · [Limits](#what-a-backup-covers)
+**On this page:** [The problem](#the-problem-and-who-asked-for-it) · [What it does with virtax](#what-it-does-with-virtax-how-hard-that-is-how-it-is-built) · [Who it is for](#who-it-is-for) · [Why use it](#why-use-it) · [More than a copy of the disks](#more-than-a-copy-of-the-disks) · [How it works](#how-it-works) · [An agent does it](#an-agent-brings-a-server-back) · [Run it with an AI agent](#run-it-with-an-ai-agent) · [Run it by hand](#run-it-by-hand) · [Evidence](#the-evidence-in-short) · [Every test](#proof-that-it-works) · [How it uses virtax](#how-it-uses-virtax) · [Safety](#how-it-is-kept-safe) · [What is new](#what-is-new) · [Tests and code](#tests-and-code) · [Limits](#what-a-backup-covers)
 
 ## In numbers
 
@@ -77,6 +77,25 @@ Lifeboat works beside the cluster, today, without a change to virtax. It carries
 | **An AI agent looks after your server** | It can back up before a risky change, prove the backup, and bring the server back | One command to connect it | A shell gives an agent the power to delete the backups too. Lifeboat's tools cannot |
 
 Lifeboat is free and open source. There is no account and no service of ours in between.
+
+### More than a copy of the disks
+
+A backup of disks alone gives you machines that have to start again. Lifeboat allows you, and your AI agent, to:
+
+| | With a copy of the disks | With Lifeboat |
+|---|---|---|
+| **Go on where you were** | Every machine boots again, and what was only in memory is gone | Memory, disks and processor state come back, and the programs go on in the middle of their work: [1,322 times in our tests](#in-numbers) |
+| **Keep open connections between machines** | They are cut | Still open: [0 errors in 1,020 rounds](#the-evidence-in-short) |
+| **Save the whole server at one moment** | Machines copied one after another are of different moments | All running machines together, paused for a fraction of a second. What one has sent, the other has received |
+| **Bring the whole server back with one command** | Machine by machine, then networks, addresses and ports by hand | `lifeboat restore`: all machines with their networks and addresses, and the public ports and host names that lead to them. [14.4 s in the middle of 1,020 rounds](#proof-that-it-works) |
+| **Let an AI agent do it** | Often through a shell, which can also delete the backups | Tools of its own over MCP, which delete nothing. [5 of 5 servers brought back from one sentence](#an-agent-brings-a-server-back) |
+| **Know that a backup works before you need it** | Checksums say that the bytes are right, not that the machine runs | `lifeboat prove` starts a copy, cut off from everything, runs your own check in it, and removes it |
+| **Forget about it** | A schedule and an alarm to build yourself | `lifeboat run --every 15m` backs up and proves, and `--on-trouble` tells you when something is wrong |
+| **Notice a backup that was removed or exchanged** | Easily missed | Each backup is tied to the one before it, and the server remembers its newest |
+| **Keep it where you like** | | Your own S3 bucket, or a folder. Tested with Cloudflare R2 |
+| **Install it in one line** | | One program, with nothing else to install but virtax's own `vx`. It works with every virtax release since 0.1.23 |
+
+It gives you the disks as well: `lifeboat extract` writes them out as files, and a machine whose memory cannot go on starts from them with `--or-fresh`.
 
 ## How it works
 
@@ -424,7 +443,7 @@ Every number links to the raw results, and the tests can be run again by anyone 
 | **An AI agent brings a lost server back from one sentence** | 5 of 5 times in a row with the smallest Claude model, 52 to 62 s after it was told: same memory, no order from the backup missing, 0 connection errors ([log](proof/agent-restores-2026-12-28.log)) |
 | **A whole server is lost and comes back, still running** | **1,020 of 1,020 times** on 17 of GitHub's public servers, on six models of processor ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52307514318), [one line for each round](proof/github-same-server-2026-12-28.jsonl)). Same memory, same processes. Median 14.4 s, slowest 26.5 s |
 | **A real server was deleted for good, and its machines went on elsewhere** | On 28 December 2026 a server in Frankfurt was destroyed at its provider. 42 s later its three machines ran on another one, from Cloudflare R2: same memory, 305,903 orders with none missing, the app's connection to the database unbroken ([log](proof/real-server-deleted-2026-12-28.log), [script](proof/lose-a-server.sh)) |
-| **It works on the newest virtax** | 208 of 208 rounds on virtax 0.1.26, released the same day ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52589393094), [results](proof/github-virtax-0.1.26-2026-12-29.jsonl)). Each release since 0.1.23 is tested at every change of the code, and the newest one twice a day ([the runs](https://github.com/Milliebanned/lifeboat/actions/workflows/versions.yml)) |
+| **It works on the newest virtax** | Every test passed on virtax 0.1.27 on 30 December, the day it was released ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52727791276)). Before that, 208 of 208 rounds on 0.1.26, also on its first day ([run](https://github.com/Milliebanned/lifeboat/actions/runs/52589393094), [results](proof/github-virtax-0.1.26-2026-12-29.jsonl)). Each release since 0.1.23 is tested at every change of the code, and the newest one twice a day ([the runs](https://github.com/Milliebanned/lifeboat/actions/workflows/versions.yml)) |
 | **A backup survives an update of virtax** | Backups made on 0.1.23 were brought back on new servers with 0.1.26, 37 times: 5 went on with their memory. 32 could not, because the processor lacked something: refused with the reason, and started from their disks when told to ([results](proof/github-from-0.1.23-to-0.1.26-2026-12-29.jsonl)) |
 | **Nothing that was in the backup is lost** | In those 1,020 rounds the shop's database held 4,118,889 orders in all when counted after each restore: 0 missing. An unfinished purchase was still open and could be finished, all 1,020 times |
 | **Connections between machines survive** | The app's one connection to the database, never opened again by the app, had 0 errors in 1,020 rounds |
@@ -621,7 +640,7 @@ The closest projects:
 |---|---|
 | virtax points and copies | Stay in the same pool |
 | [Ferry](https://github.com/iftikar0016/ferry) | The closest project. It turns a running machine into an encrypted link that a browser or another cluster can go on from, or moves it, and also sends only what changed. Ferry is for sharing and moving one machine. Lifeboat is for losing the server: all machines at one moment, with the connections between them, a history of backups under one key, a check that says when any of them is missing or was changed, and a test start of each one |
-| [OpenVault](https://github.com/anandh8x/openvault) | Also off-site and encrypted, with a command that removes old backups, which Lifeboat does not have. It saves disks, so machines start again after a restore (29 December 2026). Lifeboat brings back the memory and the running programs too, and all machines of one moment |
+| A backup of the machines' disks | The machines start again after a restore. Lifeboat brings back the memory and the running programs too, and all machines of one moment ([more](#more-than-a-copy-of-the-disks)) |
 | Backup programs inside a machine | Copy files, not running programs |
 
 Ferry showed before us that a machine can go on in another virtax cluster with its memory. The code here is our own; the credit for being first is Ferry's.
